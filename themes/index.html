@@ -208,8 +208,12 @@
   
   async function init() {
     console.log('Gallery init starting...');
+    const grid = $('themeGrid');
+    grid.textContent = 'Initializing...';
     try {
       const manifest = await loadManifest();
+      console.log('Manifest loaded:', manifest.length, 'themes');
+      grid.textContent = 'Rendering ' + manifest.length + ' themes...';
       render(manifest);
       console.log('Gallery init complete');
     } catch (error) {
