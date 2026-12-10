@@ -52,13 +52,6 @@
 
 <script>
 (function() {
-  // Immediate visual test
-  const testDiv = document.createElement('div');
-  testDiv.style.cssText = 'position:fixed;top:10px;right:10px;background:var(--accent);color:var(--accent-ink);padding:8px;border-radius:4px;z-index:9999;font-size:12px;';
-  testDiv.textContent = 'JS running';
-  document.body.appendChild(testDiv);
-  console.log('Gallery script loaded');
-  
   const $ = (id) => document.getElementById(id);
   
   function escapeHtml(s) {
@@ -86,7 +79,6 @@
   }
   
   async function loadManifest() {
-    console.log('Loading manifest...');
     const stamp = Date.now();
     const candidates = [
       'https://raw.githubusercontent.com/zevrochon-hash/ipod-nano-ai-theme-maker/main/data/themes.json?cachebust=' + stamp,
@@ -95,11 +87,9 @@
     
     for (const url of candidates) {
       try {
-        console.log('Trying manifest from', url);
         const response = await fetch(url, { headers: { Accept: 'application/json' } });
         if (!response.ok) throw new Error('HTTP ' + response.status);
         const data = await response.json();
-        console.log('Manifest loaded, entries:', data.length);
         return Array.isArray(data) ? data : [];
       } catch (error) {
         console.warn('Failed to load manifest from', url, error);
@@ -109,7 +99,6 @@
   }
   
   function render(manifest) {
-    console.log('Rendering', manifest.length, 'themes');
     const grid = $('themeGrid');
     grid.innerHTML = '';
     if (!manifest.length) {
@@ -207,17 +196,10 @@
   }
   
   async function init() {
-    console.log('Gallery init starting...');
-    const grid = $('themeGrid');
-    grid.textContent = 'Initializing...';
     try {
       const manifest = await loadManifest();
-      console.log('Manifest loaded:', manifest.length, 'themes');
-      grid.textContent = 'Rendering ' + manifest.length + ' themes...';
       render(manifest);
-      console.log('Gallery init complete');
     } catch (error) {
-      console.error('Gallery init failed:', error);
       const banner = $('statusBanner');
       banner.className = 'banner error show';
       banner.textContent = 'Could not load the theme list: ' + error.message;
@@ -226,8 +208,6 @@
     }
   }
   
-  // Run immediately
-  console.log('Gallery script running init...');
   init();
 })();
 </script>
