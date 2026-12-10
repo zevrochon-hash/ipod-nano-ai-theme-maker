@@ -1,6 +1,6 @@
 // Theme gallery page.
 
-import { loadManifest } from '../js/publish.js';
+import { loadManifest } from '/ipod-nano-ai-theme-maker/js/publish.js';
 
 const $ = (id) => document.getElementById(id);
 

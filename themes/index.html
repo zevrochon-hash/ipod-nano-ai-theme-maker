@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Theme gallery — iPod nano AI Theme Maker</title>
 <meta name="description" content="Themes made with the iPod nano AI theme maker, with previews and downloads.">
-<link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="/ipod-nano-ai-theme-maker/css/style.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%234ade80'/></svg>">
 </head>
 <body>
@@ -13,7 +13,7 @@
 <header class="topbar">
   <a class="brand" href="../"><span class="brand-dot"></span> iPod nano AI Theme Maker</a>
   <nav class="topnav">
-    <a href="../">Maker</a>
+    <a href="/ipod-nano-ai-theme-maker/">Maker</a>
     <a href="./" class="active">Theme gallery</a>
     <a href="https://github.com/zevrochon-hash/ipod-nano-ai-theme-maker" target="_blank" rel="noopener">GitHub</a>
   </nav>
@@ -50,13 +50,13 @@
   </div>
 </footer>
 
-<script type="module" src="../js/gallery.js"></script>
+<script type="module" src="/ipod-nano-ai-theme-maker/js/gallery.js"></script>
 <script>
   // Fallback: if module doesn't load, show error
   setTimeout(() => {
     const grid = document.getElementById('themeGrid');
     if (grid && grid.textContent.includes('Loading themes')) {
-      grid.innerHTML = '<p class="dim tiny" style="color: var(--danger);">Failed to load themes. JavaScript module error. <a href="../">Try the maker</a>.</p>';
+      grid.innerHTML = '<p class="dim tiny" style="color: var(--danger);">Failed to load themes. JavaScript module error. <a href="/ipod-nano-ai-theme-maker/">Try the maker</a>.</p>';
     }
   }, 5000);
 </script>
