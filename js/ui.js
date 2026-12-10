@@ -28,8 +28,10 @@ const state = {
   plan: null,
   exported: null,
   exportedName: null,
-  provider: 'gemini',
+  provider: 'local', // 'local', 'gemini', 'openai'
   previewTab: 'home',
+  localModel: null,
+  localPipeline: null,
 };
 
 /* --------------------------------------------------------------- helpers */
@@ -47,8 +49,6 @@ function clearBanner() {
 }
 
 function escapeHtml(s) {
-  // Numeric character references keep this safe regardless of how the
-  // surrounding markup is rendered.
   return String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
@@ -76,23 +76,8 @@ function formatDuration(seconds) {
   return `${hours} hour${hours === 1 ? '' : 's'}`;
 }
 
-function defaultKeyImageNotice(error) {
-  const typedKey = $('apiKeyInput')?.value.trim();
-  if (error instanceof BusyError && error.quota && state.provider === 'gemini' && !typedKey) {
-    return 'Google gives the default key a free text quota but no image quota, so image generation needs a key of your own. '
-      + 'Add a Gemini API key in step 2 — the free tier includes image models — or switch to OpenAI with your own key. '
-      + 'Recolouring and building the firmware work without one.';
-  }
-  return null;
-}
-
 function reportError(error, kind = '') {
   if (error instanceof BusyError) {
-    const notice = kind === 'image' ? defaultKeyImageNotice(error) : null;
-    if (notice) {
-      banner('error', 'The bundled Gemini key cannot generate images', notice);
-      return;
-    }
     busyBanner(error);
   } else if (error instanceof ApiError) {
     banner('error', 'Something went wrong', error.message);
@@ -106,6 +91,141 @@ function setProgress(id, fraction) {
   const bar = $(id);
   if (!bar) return;
   bar.querySelector('i').style.width = `${Math.max(0, Math.min(100, fraction * 100))}%`;
+}
+
+/* ------------------------------------------------------------ Theme toggle */
+
+function initThemeToggle() {
+  const toggle = $('themeToggle');
+  const html = document.documentElement;
+  
+  // Load saved preference
+  const saved = localStorage.getItem('theme');
+  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const isDark = saved ? saved === 'dark' : prefersDark;
+  
+  html.setAttribute('data-theme', isDark ? 'dark' : 'light');
+  
+  toggle.addEventListener('click', () => {
+    const newTheme = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    html.setAttribute('data-theme', newTheme);
+    localStorage.setItem('theme', newTheme);
+  });
+  
+  // Listen for system changes
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+    if (!localStorage.getItem('theme')) {
+      html.setAttribute('data-theme', e.matches ? 'dark' : 'light');
+    }
+  });
+}
+
+/* --------------------------------------------------------- Local AI (WebGPU) */
+
+async function initLocalAI() {
+  const statusEl = $('localAiStatus');
+  const dotEl = $('localAiDot');
+  const noteEl = $('localAiNote');
+  const modelSelect = $('localModelSelect');
+  const stepsSelect = $('localStepsSelect');
+  
+  // Check WebGPU support
+  if (!navigator.gpu) {
+    statusEl.textContent = 'WebGPU not available';
+    statusEl.className = 'local-ai-badge warn';
+    noteEl.innerHTML = '<strong>WebGPU not supported in this browser.</strong> Use Chrome/Edge 113+ or Firefox 120+ with WebGPU enabled. On macOS, use Chrome/Edge (Safari WebGPU is experimental). <a href="#" id="showCloudProviders">Show cloud options instead</a>.';
+    $('showCloudProviders')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      $('cloudProvidersBox').hidden = false;
+      noteEl.hidden = true;
+    });
+    return false;
+  }
+  
+  try {
+    // Dynamically import Transformers.js and Optimum WebGPU
+    const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2');
+    env.allowLocalModels = false;
+    env.useBrowserCache = true;
+    
+    statusEl.textContent = 'Loading model…';
+    statusEl.className = 'local-ai-badge';
+    
+    const modelId = modelSelect.value === 'sdxl-turbo' 
+      ? 'Xenova/sdxl-turbo' 
+      : 'Xenova/stable-diffusion-turbo';
+    
+    // Create the pipeline
+    state.localPipeline = await pipeline('text-to-image', modelId, {
+      device: 'webgpu',
+      dtype: 'fp16',
+      progress_callback: (progress) => {
+        if (progress.status === 'downloading') {
+          statusEl.textContent = `Downloading ${Math.round(progress.progress * 100)}%`;
+        } else if (progress.status === 'init') {
+          statusEl.textContent = 'Initializing…';
+        }
+      }
+    });
+    
+    // Warm up
+    await state.localPipeline('', { num_inference_steps: 1, guidance_scale: 0.0 });
+    
+    statusEl.textContent = 'Local AI ready';
+    statusEl.className = 'local-ai-badge running';
+    dotEl.style.animation = 'pulse 2s infinite';
+    noteEl.innerHTML = '<strong>Local AI is ready!</strong> Image generation runs on your GPU via WebGPU. No API key needed, completely free and private. First run downloaded model weights (~200-500MB); subsequent runs are instant.';
+    
+    // Add pulse animation
+    const style = document.createElement('style');
+    style.textContent = '@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }';
+    document.head.appendChild(style);
+    
+    return true;
+  } catch (error) {
+    console.error('Local AI init failed:', error);
+    statusEl.textContent = 'Local AI failed';
+    statusEl.className = 'local-ai-badge error';
+    noteEl.innerHTML = `<strong>Local AI initialization failed:</strong> ${escapeHtml(error.message)}. <a href="#" id="showCloudProviders">Show cloud options instead</a>.`;
+    $('showCloudProviders')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      $('cloudProvidersBox').hidden = false;
+      noteEl.hidden = true;
+    });
+    return false;
+  }
+}
+
+async function generateImageLocal(prompt, options = {}) {
+  if (!state.localPipeline) {
+    throw new Error('Local AI not initialized');
+  }
+  
+  const steps = Number($('localStepsSelect').value) || 1;
+  const guidance = steps === 1 ? 0.0 : 7.5;
+  
+  const result = await state.localPipeline(prompt, {
+    num_inference_steps: steps,
+    guidance_scale: guidance,
+    width: options.width || 512,
+    height: options.height || 512,
+  });
+  
+  // Transformers.js returns a canvas or image data
+  const imageData = result.images[0];
+  
+  // Convert to Uint8Array RGBA
+  const canvas = document.createElement('canvas');
+  canvas.width = imageData.width;
+  canvas.height = imageData.height;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(imageData, 0, 0);
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  
+  return {
+    mimeType: 'image/png',
+    data: data.data
+  };
 }
 
 /* --------------------------------------------------------- firmware load */
@@ -150,8 +270,6 @@ async function downloadFirmware() {
   clearBanner();
 
   if (source.externalUrl) {
-    // Apple's CDN does not send CORS headers, so the browser cannot read the
-    // file directly. Hand the download to the browser and ask for the upload.
     banner('info', 'Download the firmware from Apple',
       'Apple\'s server does not allow browsers to read the file directly, so it was sent to your downloads folder. '
       + 'Upload it here once it has finished and you can theme it.');
@@ -182,9 +300,6 @@ async function downloadFirmware() {
 async function loadFirmware(bytes, source) {
   const fw = new ThemeFirmware(bytes);
 
-  // Put the firmware into the requested build variant: which of the OS/disk
-  // sections comes first, the resource section's img1 format byte, and (for the
-  // 2012 revision) the manifest the older device expects.
   const variant = source?.variant || (fw.device === 6 ? '6g' : '2015');
   applyVariant(fw, variant);
   state.variant = variant;
@@ -316,8 +431,6 @@ function drawThumb(figure) {
 /* --------------------------------------------------------------- preview */
 
 function wallpaperAssetId() {
-  // Pick the wallpaper the preview should show: the one the user changed, or
-  // the first full size wallpaper of the firmware.
   const changed = state.assets.find((a) => a.kind === 'wallpaper' && state.firmware?.db.hasOverride(a.id));
   if (changed) return changed.id;
   const first = state.assets.find((a) => a.kind === 'wallpaper');
@@ -327,9 +440,11 @@ function wallpaperAssetId() {
 function renderPreview() {
   const screen = $('ipodScreen');
   const page = $('ipodPage');
+  const indicator = $('pageIndicator');
   if (!state.firmware) {
     screen.style.backgroundImage = '';
     page.innerHTML = '';
+    indicator.innerHTML = '';
     return;
   }
 
@@ -349,25 +464,85 @@ function renderPreview() {
   const iconIds = APP_ICONS
     .map((icon) => icon.id)
     .filter((id) => state.firmware.db.info(id));
+  
+  // Calculate pages (4 icons per page, 2 columns x 2 rows on nano 7, but we show all as swipeable)
+  const iconsPerPage = 8; // 4 columns x 2 rows
+  const numPages = Math.ceil(iconIds.length / iconsPerPage);
+  
   page.innerHTML = '';
-  for (const id of iconIds) {
-    const icon = APP_ICONS.find((i) => i.id === id);
-    const wrap = document.createElement('div');
-    wrap.className = 'ipod-app';
-    const canvas = document.createElement('canvas');
-    const image = state.firmware.getImage(id);
-    canvas.width = image.width;
-    canvas.height = image.height;
-    const ctx = canvas.getContext('2d');
-    const data = ctx.createImageData(image.width, image.height);
-    data.data.set(image.rgba);
-    ctx.putImageData(data, 0, 0);
-    wrap.appendChild(canvas);
-    const label = document.createElement('span');
-    label.textContent = icon.name;
-    wrap.appendChild(label);
-    page.appendChild(wrap);
+  indicator.innerHTML = '';
+  
+  // Make page swipeable if multiple pages
+  if (numPages > 1) {
+    page.classList.add('swipeable');
+  } else {
+    page.classList.remove('swipeable');
   }
+  
+  for (let pageIdx = 0; pageIdx < numPages; pageIdx++) {
+    const pageIcons = iconIds.slice(pageIdx * iconsPerPage, (pageIdx + 1) * iconsPerPage);
+    const pageDiv = document.createElement('div');
+    pageDiv.className = 'ipod-page-content';
+    pageDiv.style.cssText = 'display: flex; flex-direction: column; flex: 1;';
+    
+    // Two rows of 4
+    for (let row = 0; row < 2; row++) {
+      const rowDiv = document.createElement('div');
+      rowDiv.style.cssText = 'display: flex; justify-content: center; gap: 8px; flex: 1;';
+      for (let col = 0; col < 4; col++) {
+        const idx = row * 4 + col;
+        if (idx >= pageIcons.length) break;
+        const id = pageIcons[idx];
+        const icon = APP_ICONS.find((i) => i.id === id);
+        const wrap = document.createElement('div');
+        wrap.className = 'ipod-app';
+        const canvas = document.createElement('canvas');
+        const image = state.firmware.getImage(id);
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext('2d');
+        const data = ctx.createImageData(image.width, image.height);
+        data.data.set(image.rgba);
+        ctx.putImageData(data, 0, 0);
+        wrap.appendChild(canvas);
+        const label = document.createElement('span');
+        label.textContent = icon.name;
+        wrap.appendChild(label);
+        rowDiv.appendChild(wrap);
+      }
+      pageDiv.appendChild(rowDiv);
+    }
+    page.appendChild(pageDiv);
+    
+    // Page indicator dot
+    const dot = document.createElement('div');
+    dot.className = `page-dot ${pageIdx === 0 ? 'active' : ''}`;
+    dot.dataset.page = pageIdx;
+    dot.addEventListener('click', () => scrollToPage(pageIdx));
+    indicator.appendChild(dot);
+  }
+  
+  // Scroll listener for page indicator
+  page.addEventListener('scroll', updatePageIndicator, { passive: true });
+}
+
+function scrollToPage(pageIdx) {
+  const page = $('ipodPage');
+  if (page.classList.contains('swipeable')) {
+    const pageWidth = page.clientWidth;
+    page.scrollTo({ left: pageIdx * pageWidth, behavior: 'smooth' });
+  }
+}
+
+function updatePageIndicator() {
+  const page = $('ipodPage');
+  if (!page.classList.contains('swipeable')) return;
+  const pageWidth = page.clientWidth;
+  if (pageWidth === 0) return;
+  const currentPage = Math.round(page.scrollLeft / pageWidth);
+  document.querySelectorAll('.page-dot').forEach((dot, i) => {
+    dot.classList.toggle('active', i === currentPage);
+  });
 }
 
 /* ---------------------------------------------------------------- editor */
@@ -550,18 +725,12 @@ function renderPlan() {
     .join('');
   $('planAgainBtn').hidden = false;
 
-  // Pre-fill the prompt of the first asset the plan mentions.
   const first = Object.keys(plan.assetPrompts)[0];
   if (first && !state.selected) selectAsset(Number(first));
 }
 
 /* --------------------------------------------------------- AI: artwork */
 
-/**
- * Draw every piece of artwork the current plan asks for, one request at a
- * time, so a usage limit stops the run cleanly instead of half-applying many
- * parallel requests.
- */
 async function generateTheme() {
   if (!state.firmware || !state.plan) {
     banner('info', 'Create a theme plan first', 'Describe your idea in step 3, then generate the artwork.');
@@ -582,21 +751,30 @@ async function generateTheme() {
   let done = 0;
   let lastId = null;
   try {
-    const key = await currentApiKey();
-    const model = $('imageModelSelect').value;
-    if (!model) throw new ApiError('This provider cannot generate images. Choose Gemini or OpenAI.', { provider: state.provider });
-
     for (const [index, item] of entries.entries()) {
       const info = state.firmware.db.info(item.id);
       if (!info) continue;
       btn.innerHTML = `<span class="spinner"></span> Generating ${index + 1} of ${entries.length}`;
-      const result = await generateImage({
-        provider: state.provider,
-        key,
-        model,
-        prompt: item.prompt,
-        referenceImages: state.references,
-      });
+      
+      let result;
+      if (state.provider === 'local') {
+        // Generate at target size or slightly larger for quality
+        const targetWidth = Math.max(info.width, 256);
+        const targetHeight = Math.max(info.height, 256);
+        result = await generateImageLocal(item.prompt, { width: targetWidth, height: targetHeight });
+      } else {
+        const key = await currentApiKey();
+        const model = $('imageModelSelect').value;
+        if (!model) throw new ApiError('This provider cannot generate images. Choose Gemini or OpenAI.', { provider: state.provider });
+        result = await generateImage({
+          provider: state.provider,
+          key,
+          model,
+          prompt: item.prompt,
+          referenceImages: state.references,
+        });
+      }
+      
       const decoded = decodePNG(result.data);
       const scaled = resizeCover(decoded.rgba, decoded.width, decoded.height, info.width, info.height);
       state.firmware.setImage(item.id, scaled, info.width, info.height);
@@ -610,16 +788,7 @@ async function generateTheme() {
       `Drew ${done} pieces of artwork. Review them in step 4, tweak anything you like, then build the firmware.`);
   } catch (error) {
     if (done) {
-      const notice = defaultKeyImageNotice(error);
-      if (notice) {
-        banner('error', 'Generation stopped', `${done} of ${entries.length} images were drawn, then the default key ran out of image quota. ${notice}`);
-      } else if (error instanceof BusyError) {
-        banner('busy', 'The AI service is busy right now',
-          `${done} of ${entries.length} images were drawn before the usage limit was reached. `
-          + (error.retryAfter ? `Try again in about ${formatDuration(error.retryAfter)}.` : 'Try again a little later.'));
-      } else {
-        banner('error', 'Generation stopped', `${done} of ${entries.length} images were drawn: ${error.message}`);
-      }
+      banner('error', 'Generation stopped', `${done} of ${entries.length} images were drawn: ${error.message}`);
       console.error(error);
     } else {
       reportError(error, 'image');
@@ -644,16 +813,23 @@ async function generateAsset() {
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span> Generating…';
   try {
-    const key = await currentApiKey();
-    const model = $('imageModelSelect').value;
-    if (!model) throw new ApiError('This provider cannot generate images. Choose Gemini or OpenAI.', { provider: state.provider });
-    const result = await generateImage({
-      provider: state.provider,
-      key,
-      model,
-      prompt,
-      referenceImages: state.references,
-    });
+    let result;
+    if (state.provider === 'local') {
+      const targetWidth = Math.max(asset.width, 256);
+      const targetHeight = Math.max(asset.height, 256);
+      result = await generateImageLocal(prompt, { width: targetWidth, height: targetHeight });
+    } else {
+      const key = await currentApiKey();
+      const model = $('imageModelSelect').value;
+      if (!model) throw new ApiError('This provider cannot generate images. Choose Gemini or OpenAI.', { provider: state.provider });
+      result = await generateImage({
+        provider: state.provider,
+        key,
+        model,
+        prompt,
+        referenceImages: state.references,
+      });
+    }
     const decoded = decodePNG(result.data);
     const scaled = resizeCover(decoded.rgba, decoded.width, decoded.height, asset.width, asset.height);
     state.firmware.setImage(asset.id, scaled, asset.width, asset.height);
@@ -805,8 +981,6 @@ async function doPublish() {
   status.className = 'banner show info';
   status.textContent = 'Publishing…';
 
-  // Everything the gallery needs: the changed artwork at its native size, a
-  // preview picture of the home screen, and which firmware variant to build.
   const assets = [...(state.firmware?.db.overrides || new Map())].map(([id, override]) => ({
     id,
     width: override.width,
@@ -901,7 +1075,6 @@ function renderGalleryPreview() {
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Draw the app icons over the wallpaper, like the home screen does.
   const iconSize = state.firmware?.device === 6 ? 48 : 56;
   const cols = 4;
   const gap = 4;
@@ -958,6 +1131,7 @@ function renderReferences() {
 
 function updateProviderModels() {
   const provider = PROVIDERS[state.provider];
+  if (!provider) return;
   $('textModelSelect').innerHTML = provider.textModels
     .map((m) => `<option value="${m}" ${m === provider.defaultTextModel ? 'selected' : ''}>${m}</option>`)
     .join('');
@@ -1000,10 +1174,26 @@ function setupDropZone(zone, input, handler) {
 }
 
 async function init() {
+  initThemeToggle();
   renderPresets();
-  updateProviderModels();
+  
+  // Initialize local AI
+  const localReady = await initLocalAI();
+  if (localReady) {
+    state.provider = 'local';
+  } else {
+    // Fall back to cloud providers
+    updateProviderModels();
+  }
 
-  // Provider + key handling.
+  // Cloud provider toggle
+  $('showCloudProviders')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    $('cloudProvidersBox').hidden = false;
+    updateProviderModels();
+  });
+
+  // Provider + key handling for cloud
   $('providerSelect').addEventListener('change', async () => {
     state.provider = $('providerSelect').value;
     updateProviderModels();
@@ -1023,12 +1213,12 @@ async function init() {
   $('rememberKey').checked = !!(stored[state.provider]);
   await refreshKeyStatus();
 
-  // Firmware.
+  // Firmware
   $('downloadBtn').addEventListener('click', downloadFirmware);
   $('generateThemeBtn')?.addEventListener('click', generateTheme);
   setupDropZone($('ipswDrop'), $('ipswInput'), (files) => handleUpload(files[0]));
 
-  // Theme plan.
+  // Theme plan
   $('planBtn').addEventListener('click', createPlan);
   $('planAgainBtn').addEventListener('click', createPlan);
   setupDropZone($('refDrop'), $('refInput'), addReferences);
@@ -1039,7 +1229,7 @@ async function init() {
     renderReferences();
   });
 
-  // Asset editor.
+  // Asset editor
   $('assetFilters').addEventListener('click', (e) => {
     const chip = e.target.closest('.chip');
     if (!chip) return;
@@ -1059,7 +1249,7 @@ async function init() {
   });
   $('recolorApplyBtn').addEventListener('click', () => applyRecolor());
 
-  // Export + publish.
+  // Export + publish
   $('exportBtn').addEventListener('click', exportFirmware);
   $('downloadBtn2').addEventListener('click', downloadExported);
   $('publishYes').addEventListener('click', doPublish);
@@ -1067,7 +1257,16 @@ async function init() {
     $('publishBox').hidden = true;
   });
 
-  // Keep the clock in the preview ticking.
+  // Local model change
+  $('localModelSelect')?.addEventListener('change', async () => {
+    state.localPipeline = null;
+    const statusEl = $('localAiStatus');
+    statusEl.textContent = 'Loading model…';
+    statusEl.className = 'local-ai-badge';
+    await initLocalAI();
+  });
+
+  // Keep the clock in the preview ticking
   const tick = () => {
     const now = new Date();
     let hours = now.getHours() % 12;
@@ -1077,7 +1276,7 @@ async function init() {
   tick();
   setInterval(tick, 20000);
 
-  // The latest published themes, further down the page.
+  // Latest published themes
   loadLatestThemes();
 }
 

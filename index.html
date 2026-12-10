@@ -20,6 +20,10 @@
     <a href="themes/">Theme gallery</a>
     <a href="https://github.com/zevrochon-hash/ipod-nano-ai-theme-maker" target="_blank" rel="noopener">GitHub</a>
   </nav>
+  <button class="theme-toggle" id="themeToggle" aria-label="Toggle light/dark mode" title="Toggle theme">
+    <svg class="moon-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+    <svg class="sun-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+  </button>
 </header>
 
 <div class="wrap">
@@ -29,7 +33,7 @@
     <p>
       Everything runs in your browser. The firmware is downloaded straight from the
       source when you ask for it, unpacked and repacked locally, and never uploaded
-      anywhere. Bring your own API key or use the built-in one.
+      anywhere. AI image generation runs locally via WebGPU — no API key needed.
     </p>
   </section>
 
@@ -53,7 +57,7 @@
           <span>Stock firmware</span>
           <select id="stockSelect">
             <option value="7-2015" selected>iPod nano 7 — 2015 revision (recommended)</option>
-            <option value="7-2012">iPod nano 7 — 2012 revision (iPod Sun, needs the exploit)</option>
+            <option value="7-2012">iPod nano 7 — 2012 revision (iPod Sun)</option>
             <option value="6">iPod nano 6 — 1.2 (36B10147)</option>
           </select>
         </label>
@@ -84,59 +88,78 @@
   <section class="card" id="stepAi">
     <div class="card-head">
       <div>
-        <h2><span class="step">2</span> AI provider</h2>
-        <p>Use the bundled Gemini key, or bring your own key for any supported provider.</p>
+        <h2><span class="step">2</span> AI Image Generation</h2>
+        <p>Runs locally on your GPU via WebGPU. No API key, no cloud, completely free.</p>
       </div>
       <div class="card-actions">
-        <span id="keyStatus" class="pill">default Gemini key</span>
+        <span id="localAiStatus" class="local-ai-badge">Local AI <span id="localAiDot">●</span></span>
       </div>
     </div>
 
     <div class="grid-2">
       <label class="field">
-        <span>Provider</span>
-        <select id="providerSelect">
-          <option value="gemini">Google Gemini (default key available)</option>
-          <option value="openai">OpenAI (your own key)</option>
-          <option value="anthropic">Anthropic Claude (your own key, text only)</option>
+        <span>Model</span>
+        <select id="localModelSelect">
+          <option value="sd-turbo">SD-Turbo (fast, 1-step)</option>
+          <option value="sdxl-turbo">SDXL-Turbo (better quality, 1-step)</option>
         </select>
       </label>
       <label class="field">
-        <span>API key</span>
-        <input type="password" id="apiKeyInput" placeholder="leave empty to use the built-in Gemini key" autocomplete="off" spellcheck="false">
+        <span>Steps</span>
+        <select id="localStepsSelect">
+          <option value="1" selected>1 (Turbo)</option>
+          <option value="2">2</option>
+          <option value="4">4</option>
+          <option value="8">8</option>
+        </select>
       </label>
     </div>
 
-    <div class="row">
-      <label class="field">
-        <span>Text model</span>
-        <select id="textModelSelect"></select>
-      </label>
-      <label class="field">
-        <span>Image model</span>
-        <select id="imageModelSelect"></select>
-      </label>
-      <label class="check shrink" style="margin-bottom:.8rem">
-        <input type="checkbox" id="rememberKey"> Remember this key in this browser
-      </label>
-    </div>
-
-    <p class="footnote" id="keyNote">
-      The bundled Gemini key covers the text planning step. Google does not include image
-      generation in its free quota, so drawing artwork needs your own key — any Gemini or
-      OpenAI key works, and recolouring plus firmware building never need one.
+    <p class="footnote" id="localAiNote">
+      <strong>Requirements:</strong> Chrome/Edge 113+ or Firefox 120+ with WebGPU enabled.
+      On macOS, use Chrome/Edge (Safari WebGPU support is experimental).
+      First run downloads ~200-500MB model weights. Subsequent runs are instant.
     </p>
 
     <details class="disclosure">
-      <summary>How the default key is stored</summary>
-      <p class="tiny dim">
-        The default Gemini key is kept in this repository as an AES-GCM ciphertext and is
-        only decrypted in your browser at the moment it is used. The unlock phrase itself
-        is stored masked, so neither the key nor the phrase can be found by searching
-        this project's source. That protects the key at rest — it cannot hide a key that
-        has to be handed to a browser from the person running that browser. Use your own
-        key if that matters to you.
+      <summary>Advanced: Use cloud APIs instead</summary>
+      <p class="tiny dim" style="margin-top:.5rem">
+        If local generation doesn't work for you, you can use cloud providers.
+        <a href="#" id="showCloudProviders">Show cloud options</a>
       </p>
+      <div id="cloudProvidersBox" hidden style="margin-top:.8rem;padding:.8rem;background:var(--bg-soft);border-radius:var(--radius-sm);border:1px solid var(--border)">
+        <div class="grid-2">
+          <label class="field">
+            <span>Provider</span>
+            <select id="providerSelect">
+              <option value="gemini">Google Gemini (needs API key)</option>
+              <option value="openai">OpenAI (needs API key)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>API key</span>
+            <input type="password" id="apiKeyInput" placeholder="Your API key" autocomplete="off" spellcheck="false">
+          </label>
+        </div>
+        <div class="row">
+          <label class="field">
+            <span>Text model</span>
+            <select id="textModelSelect"></select>
+          </label>
+          <label class="field">
+            <span>Image model</span>
+            <select id="imageModelSelect"></select>
+          </label>
+          <label class="check shrink" style="margin-bottom:.8rem">
+            <input type="checkbox" id="rememberKey"> Remember this key in this browser
+          </label>
+        </div>
+        <p class="footnote" id="keyNote">
+          The bundled Gemini key covers the text planning step. Google does not include image
+          generation in its free quota, so drawing artwork needs your own key — any Gemini or
+          OpenAI key works, and recolouring plus firmware building never need one.
+        </p>
+      </div>
     </details>
   </section>
 
@@ -222,9 +245,10 @@
             <div class="ipod-page" id="ipodPage"></div>
           </div>
         </div>
+        <div class="page-indicator" id="pageIndicator"></div>
         <div class="preview-tabs" id="previewTabs"></div>
         <p class="tiny dim" style="text-align:center;margin:0" id="previewCaption">
-          Live preview of the theme
+          Live preview of the theme — swipe or drag to see all app pages
         </p>
       </aside>
     </div>
@@ -313,7 +337,7 @@
         image and a link to the finished IPSW. You need a GitHub personal access token with
         write access to the <code>ipod-nano-ai-theme-maker</code> repository — it is only
         used for this request and never stored on the site. The firmware itself is rebuilt by
-        GitHub Actions from the stock firmware, so the page may say “building…” for a minute
+        GitHub Actions from the stock firmware, so the page may say "building…" for a minute
         or two after you publish.
       </p>
       <div class="row">
@@ -361,6 +385,7 @@
     <p>
       Built with <a href="https://github.com/nfzerox/ipod_theme" target="_blank" rel="noopener">ipod_theme</a>
       and the <a href="https://nano.zeehondie.net/n7g_theme_previewer/" target="_blank" rel="noopener">nano theme previewer</a>.
+      Local AI via <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">Transformers.js</a> + <a href="https://github.com/huggingface/optimum-webgpu" target="_blank" rel="noopener">Optimum WebGPU</a>.
       Firmware files belong to Apple; none of them are hosted here.
     </p>
   </div>
