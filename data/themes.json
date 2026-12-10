@@ -13,10 +13,11 @@
     "variant": "6g",
     "createdAt": "2026-12-10T15:07:43.817Z",
     "preview": "https://raw.githubusercontent.com/zevrochon-hash/ipod-nano-ai-theme-maker/main/themes/previews/river-stone-mxhoyaw3.png",
-    "ipsw": null,
+    "ipsw": "https://github.com/zevrochon-hash/ipod-nano-ai-theme-maker/releases/download/themes/river-stone-mxhoyaw3.ipsw",
     "ipswName": "iPod_1.2_36B10147_River_Stone.ipsw",
-    "size": 0,
-    "status": "building"
+    "size": 113080370,
+    "status": "ready",
+    "builtAt": "2026-12-10T15:08:15.873Z"
   },
   {
     "id": "emerald-sunrise-mxhod70s",
