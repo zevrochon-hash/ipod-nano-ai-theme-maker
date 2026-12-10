@@ -1,0 +1,12 @@
+{
+  "name": "ipod-nano-ai-theme-maker",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "AI powered iPod Nano 6/7 theme maker",
+  "license": "MIT",
+  "scripts": {
+    "test": "node tools/test-roundtrip.mjs",
+    "build:key": "node tools/encrypt-key.mjs"
+  }
+}

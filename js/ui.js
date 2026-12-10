@@ -1,0 +1,1020 @@
+// iPod nano AI theme maker — application logic.
+
+import { ThemeFirmware } from './ipsw/build.js';
+import { decodePNG, encodePNG } from './ipsw/png.js';
+import { resizeCover } from './ipsw/resample.js';
+import { adjustPixels, PRESETS } from './ipsw/recolor.js';
+import {
+  PROVIDERS, BusyError, ApiError, resolveApiKey, generateText, generateImage,
+  parseJsonResponse, loadStoredKeys, storeKey, getDefaultGeminiKey,
+} from './ai.js';
+import { APP_ICONS, WALLPAPERS_BY_COLOR, DEVICE_SPECS, THEME_GUIDE, categoriseBySize } from './catalog.js';
+import { publishTheme } from './publish.js';
+
+const $ = (id) => document.getElementById(id);
+const encoder = new TextEncoder();
+
+/* -------------------------------------------------------------- sources */
+
+// The 2015 repack is the only firmware that is served with CORS headers, so
+// it doubles as the base for the 2012 revision. The two revisions differ in
+// the manifest and in one byte of the resource section's img1 header, exactly
+// like the upstream ipod_theme build does.
+const NANO7_REPACK_URL = 'https://ipsw.zeehondie.net/iPod_1.1.2_39A10023_2015_repack.ipsw';
+
+const MANIFEST_2012 = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>FirmwarePayload</key>
+    <dict>
+\t\t<key>FirmwareName</key>
+\t\t<string>Firmware.MSE</string>
+\t\t<key>BootloaderName</key>
+\t\t<string>N31.bootloader.rb3</string>
+\t\t<key>BuildVersion</key>
+\t\t<string>37A40005</string>
+\t\t<key>ProductVersion</key>
+\t\t<string>1.0.4</string>
+\t\t<key>UpdaterFamilyID</key>
+\t\t<integer>37</integer>
+\t\t<key>FamilyID</key>
+\t\t<integer>18</integer>
+\t</dict>
+</dict>
+</plist>
+`;
+
+const FIRMWARE_SOURCES = {
+  '7-2015': {
+    label: 'iPod nano 7 — 2015',
+    url: NANO7_REPACK_URL,
+    fileName: 'iPod_1.1.2_39A10023_2015_repack.ipsw',
+    device: 7,
+  },
+  '7-2012': {
+    label: 'iPod nano 7 — 2012',
+    url: NANO7_REPACK_URL,
+    fileName: 'iPod_1.1.2_39A10023_2012_repack.ipsw',
+    device: 7,
+    transform2012: true,
+  },
+  '6': {
+    label: 'iPod nano 6 — 1.2',
+    externalUrl: 'https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/041-1920.20111004.CpeEw/iPod_1.2_36B10147.ipsw',
+    fileName: 'iPod_1.2_36B10147.ipsw',
+    device: 6,
+  },
+};
+
+/* ---------------------------------------------------------------- state */
+
+const state = {
+  firmware: null,
+  sourceKey: null,
+  assets: [],
+  filter: 'wallpaper',
+  selected: null,
+  references: [],
+  plan: null,
+  exported: null,
+  exportedName: null,
+  provider: 'gemini',
+  previewTab: 'home',
+};
+
+/* --------------------------------------------------------------- helpers */
+
+function banner(kind, title, body = '') {
+  const el = $('statusBanner');
+  el.className = `banner ${kind} show`;
+  el.innerHTML = `<strong>${escapeHtml(title)}</strong>${body ? escapeHtml(body) : ''}`;
+}
+
+function clearBanner() {
+  const el = $('statusBanner');
+  el.className = 'banner';
+  el.innerHTML = '';
+}
+
+function escapeHtml(s) {
+  // Numeric character references keep this safe regardless of how the
+  // surrounding markup is rendered.
+  return String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function setBusy(on, message = '') {
+  const btn = $('planBtn');
+  btn.disabled = on;
+  if (on) {
+    btn.innerHTML = `<span class="spinner"></span> ${escapeHtml(message || 'Working…')}`;
+  } else {
+    btn.textContent = 'Create theme plan';
+  }
+}
+
+function busyBanner(error) {
+  const retry = error.retryAfter
+    ? ` The limit usually resets in about ${formatDuration(error.retryAfter)}.`
+    : ' The free tier limit resets later — try again in a little while.';
+  banner('busy', `${PROVIDERS[error.provider]?.label || 'The AI service'} is busy right now`, retry);
+}
+
+function formatDuration(seconds) {
+  if (seconds < 60) return `${seconds} seconds`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} minutes`;
+  const hours = Math.round(seconds / 3600);
+  return `${hours} hour${hours === 1 ? '' : 's'}`;
+}
+
+function reportError(error) {
+  if (error instanceof BusyError) {
+    busyBanner(error);
+  } else if (error instanceof ApiError) {
+    banner('error', 'Something went wrong', error.message);
+  } else {
+    banner('error', 'Something went wrong', error?.message || String(error));
+  }
+  console.error(error);
+}
+
+function setProgress(id, fraction) {
+  const bar = $(id);
+  if (!bar) return;
+  bar.querySelector('i').style.width = `${Math.max(0, Math.min(100, fraction * 100))}%`;
+}
+
+/* --------------------------------------------------------- firmware load */
+
+async function fetchWithProgress(url, onProgress) {
+  const response = await fetch(url);
+  if (!response.ok) {
+    if (response.status === 429 || response.status === 503) {
+      throw new BusyError('The firmware host is busy right now. Try again shortly.', { provider: 'firmware' });
+    }
+    throw new Error(`Could not download the firmware (HTTP ${response.status}).`);
+  }
+  const total = Number(response.headers.get('content-length')) || 0;
+  if (!response.body) {
+    const buffer = await response.arrayBuffer();
+    onProgress?.(1, buffer.byteLength);
+    return new Uint8Array(buffer);
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.length;
+    onProgress?.(total ? received / total : 0, received);
+  }
+  const out = new Uint8Array(received);
+  let p = 0;
+  for (const c of chunks) { out.set(c, p); p += c.length; }
+  return out;
+}
+
+async function downloadFirmware() {
+  const key = $('stockSelect').value;
+  if (!key) {
+    banner('info', 'Pick a firmware first', 'Choose one of the options in the list.');
+    return;
+  }
+  const source = FIRMWARE_SOURCES[key];
+  clearBanner();
+
+  if (source.externalUrl) {
+    // Apple's CDN does not send CORS headers, so the browser cannot read the
+    // file directly. Hand the download to the browser and ask for the upload.
+    banner('info', 'Download the firmware from Apple',
+      'Apple\'s server does not allow browsers to read the file directly, so it was sent to your downloads folder. '
+      + 'Upload it here once it has finished and you can theme it.');
+    window.open(source.externalUrl, '_blank', 'noopener');
+    $('ipswDrop').classList.add('over');
+    $('ipswDrop').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+
+  const btn = $('downloadBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> Downloading…';
+  try {
+    const bytes = await fetchWithProgress(source.url, (fraction) => {
+      setProgress('downloadProgress', fraction);
+      if (fraction > 0) btn.innerHTML = `<span class="spinner"></span> Downloading ${Math.round(fraction * 100)}%`;
+    });
+    await loadFirmware(bytes, source);
+  } catch (error) {
+    reportError(error);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Download & unpack';
+    setProgress('downloadProgress', 0);
+  }
+}
+
+async function loadFirmware(bytes, source) {
+  const fw = new ThemeFirmware(bytes);
+  if (source?.transform2012) apply2012Transform(fw);
+
+  state.firmware = fw;
+  state.sourceKey = source?.label || 'uploaded firmware';
+  state.selected = null;
+  state.exported = null;
+
+  const spec = DEVICE_SPECS[fw.device];
+  $('fwStatus').textContent = `${fw.deviceLabel}${fw.build ? ` · ${fw.build}` : ''}`;
+  $('fwStatus').className = 'pill ok';
+
+  const assets = categoriseBySize(fw.assets());
+  state.assets = assets;
+  state.filter = assets.some((a) => a.kind === 'wallpaper') ? 'wallpaper' : 'icon';
+
+  renderAssetFilters();
+  renderAssets();
+  renderPreview();
+  resetEditor();
+
+  banner('ok', 'Firmware ready',
+    `${fw.assets().length} assets found in ${fw.deviceLabel}. Pick an asset below to theme it.`);
+}
+
+/**
+ * Turn the 2015 firmware into the 2012 revision: the resource section uses a
+ * different img1 format byte on the 2012 hardware, and the manifest has to
+ * advertise the build the 2012 device expects.
+ */
+function apply2012Transform(fw) {
+  const rsrc = fw.rsrc;
+  if (rsrc && rsrc.body.length > 8 && rsrc.body[7] === 0x04) {
+    rsrc.body[7] = 0x03;
+  }
+  fw.img1.header[7] = 0x03;
+  fw.zipEntryData.set('manifest.plist', encoder.encode(MANIFEST_2012));
+}
+
+async function handleUpload(file) {
+  if (!file) return;
+  clearBanner();
+  const btn = $('downloadBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> Unpacking…';
+  try {
+    const buffer = await file.arrayBuffer();
+    await loadFirmware(new Uint8Array(buffer), { label: file.name });
+  } catch (error) {
+    reportError(error);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Download & unpack';
+  }
+}
+
+/* ------------------------------------------------------------ asset grid */
+
+function renderAssetFilters() {
+  const counts = new Map();
+  for (const asset of state.assets) {
+    counts.set(asset.kind, (counts.get(asset.kind) || 0) + 1);
+  }
+  const labels = { wallpaper: 'Wallpapers', preview: 'Previews', icon: 'Icons', other: 'Other' };
+  const order = ['wallpaper', 'icon', 'preview', 'other'];
+  $('assetFilters').innerHTML = order
+    .filter((kind) => counts.has(kind))
+    .map((kind) => `<button class="chip ${state.filter === kind ? 'active' : ''}" data-kind="${kind}">
+      ${labels[kind]} <span class="dim">(${counts.get(kind)})</span></button>`)
+    .join('');
+}
+
+function renderAssets() {
+  const grid = $('assetGrid');
+  const list = state.assets.filter((a) => a.kind === state.filter);
+  grid.innerHTML = '';
+  if (!list.length) {
+    grid.innerHTML = '<p class="dim tiny">No assets of this kind.</p>';
+    return;
+  }
+
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      drawThumb(entry.target);
+    }
+  }, { root: grid, rootMargin: '200px' });
+
+  for (const asset of list) {
+    const figure = document.createElement('div');
+    figure.className = 'asset';
+    figure.dataset.id = asset.id;
+    if (state.selected === asset.id) figure.classList.add('selected');
+    if (state.firmware?.db.hasOverride(asset.id)) figure.classList.add('modified');
+    const canvas = document.createElement('canvas');
+    canvas.width = 72;
+    canvas.height = Math.max(1, Math.round((asset.height / asset.width) * 72));
+    figure.appendChild(canvas);
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = asset.label;
+    figure.appendChild(name);
+    const id = document.createElement('div');
+    id.className = 'id';
+    id.textContent = `${asset.id}`;
+    figure.appendChild(id);
+    figure.addEventListener('click', () => selectAsset(asset.id));
+    grid.appendChild(figure);
+    observer.observe(figure);
+  }
+}
+
+function drawThumb(figure) {
+  const canvas = figure.querySelector('canvas');
+  const id = Number(figure.dataset.id);
+  const asset = state.assets.find((a) => a.id === id);
+  if (!asset || !state.firmware) return;
+  try {
+    const image = state.firmware.getImage(id);
+    const scale = canvas.width / image.width;
+    const ctx = canvas.getContext('2d');
+    const imageData = ctx.createImageData(canvas.width, canvas.height);
+    for (let y = 0; y < canvas.height; y++) {
+      for (let x = 0; x < canvas.width; x++) {
+        const sx = Math.min(image.width - 1, Math.floor(x / scale));
+        const sy = Math.min(image.height - 1, Math.floor(y / scale));
+        const s = (sy * image.width + sx) * 4;
+        const d = (y * canvas.width + x) * 4;
+        imageData.data[d] = image.rgba[s];
+        imageData.data[d + 1] = image.rgba[s + 1];
+        imageData.data[d + 2] = image.rgba[s + 2];
+        imageData.data[d + 3] = image.rgba[s + 3];
+      }
+    }
+    ctx.putImageData(imageData, 0, 0);
+  } catch (error) {
+    console.warn('could not draw thumbnail', error);
+  }
+}
+
+/* --------------------------------------------------------------- preview */
+
+function wallpaperAssetId() {
+  // Pick the wallpaper the preview should show: the one the user changed, or
+  // the first full size wallpaper of the firmware.
+  const changed = state.assets.find((a) => a.kind === 'wallpaper' && state.firmware?.db.hasOverride(a.id));
+  if (changed) return changed.id;
+  const first = state.assets.find((a) => a.kind === 'wallpaper');
+  return first ? first.id : null;
+}
+
+function renderPreview() {
+  const screen = $('ipodScreen');
+  const page = $('ipodPage');
+  if (!state.firmware) {
+    screen.style.backgroundImage = '';
+    page.innerHTML = '';
+    return;
+  }
+
+  const wallpaperId = wallpaperAssetId();
+  if (wallpaperId) {
+    const image = state.firmware.getImage(wallpaperId);
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d');
+    const data = ctx.createImageData(image.width, image.height);
+    data.data.set(image.rgba);
+    ctx.putImageData(data, 0, 0);
+    screen.style.backgroundImage = `url(${canvas.toDataURL('image/png')})`;
+  }
+
+  const iconIds = APP_ICONS
+    .map((icon) => icon.id)
+    .filter((id) => state.firmware.db.info(id));
+  page.innerHTML = '';
+  for (const id of iconIds) {
+    const icon = APP_ICONS.find((i) => i.id === id);
+    const wrap = document.createElement('div');
+    wrap.className = 'ipod-app';
+    const canvas = document.createElement('canvas');
+    const image = state.firmware.getImage(id);
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d');
+    const data = ctx.createImageData(image.width, image.height);
+    data.data.set(image.rgba);
+    ctx.putImageData(data, 0, 0);
+    wrap.appendChild(canvas);
+    const label = document.createElement('span');
+    label.textContent = icon.name;
+    wrap.appendChild(label);
+    page.appendChild(wrap);
+  }
+}
+
+/* ---------------------------------------------------------------- editor */
+
+function selectAsset(id) {
+  state.selected = id;
+  const asset = state.assets.find((a) => a.id === id);
+  if (!asset) return;
+  document.querySelectorAll('.asset').forEach((el) => {
+    el.classList.toggle('selected', Number(el.dataset.id) === id);
+  });
+  const info = state.firmware.db.info(id);
+  $('editorBox').hidden = false;
+  $('editorTitle').textContent = assetName(asset);
+  $('editorMeta').textContent = `id ${id} · ${asset.width}×${asset.height} · format 0x${info.format.toString(16).padStart(4, '0')}`
+    + (info.format === 0x0064 ? ' (max 255 colours)' : info.format === 0x0065 ? ' (max 65535 colours)' : '');
+
+  const canvas = $('editorCanvas');
+  const image = state.firmware.getImage(id);
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const ctx = canvas.getContext('2d');
+  const data = ctx.createImageData(image.width, image.height);
+  data.data.set(image.rgba);
+  ctx.putImageData(data, 0, 0);
+  canvas.style.maxWidth = '100%';
+  canvas.style.height = 'auto';
+  canvas.style.width = `${Math.min(280, image.width)}px`;
+
+  if (state.plan?.assetPrompts?.[id]) {
+    $('assetPrompt').value = state.plan.assetPrompts[id];
+  }
+  $('editorBox').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function assetName(asset) {
+  const icon = APP_ICONS.find((i) => i.id === asset.id);
+  if (icon) return `${icon.name} icon`;
+  if (asset.kind === 'wallpaper') return 'Wallpaper';
+  if (asset.kind === 'preview') return 'Wallpaper preview';
+  return 'Asset';
+}
+
+function resetEditor() {
+  $('editorBox').hidden = true;
+  state.selected = null;
+  $('assetPrompt').value = '';
+  $('hueShift').value = 0;
+  $('saturation').value = 1;
+  $('lightness').value = 1;
+}
+
+/* ------------------------------------------------------------- AI: plan */
+
+async function currentApiKey() {
+  const typed = $('apiKeyInput').value.trim();
+  return resolveApiKey(state.provider, typed);
+}
+
+async function createPlan() {
+  const idea = $('ideaInput').value.trim();
+  if (!idea) {
+    banner('info', 'Describe your theme first', 'Tell the AI what the theme should look like.');
+    $('ideaInput').focus();
+    return;
+  }
+  clearBanner();
+  setBusy(true, 'Thinking…');
+  try {
+    const key = await currentApiKey();
+    const model = $('textModelSelect').value;
+    const spec = DEVICE_SPECS[state.firmware?.device || 7];
+    const prompt = buildPlanPrompt(idea, spec);
+    const raw = await generateText({
+      provider: state.provider,
+      key,
+      model,
+      system: THEME_GUIDE,
+      prompt,
+      referenceImages: state.references,
+    });
+    const plan = parseJsonResponse(raw);
+    state.plan = normalisePlan(plan, spec);
+    renderPlan();
+    banner('ok', 'Theme plan ready', 'Review the prompts, then generate the artwork for each asset.');
+  } catch (error) {
+    reportError(error);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function buildPlanPrompt(idea, spec) {
+  const slots = Object.entries(WALLPAPERS_BY_COLOR).map(([color, patterns]) => ({
+    color,
+    patterns: Object.entries(patterns).map(([name, v]) => ({
+      pattern: name,
+      fullResId: v.id,
+      previewId: v.previewId,
+      format: `0x${v.format.toString(16)}`,
+    })),
+  }));
+  const icons = APP_ICONS.map((i) => ({ id: i.id, name: i.name }));
+
+  return `Create an iPod nano theme based on this idea:
+
+"""
+${idea}
+"""
+
+The device is a ${spec.label}. Its screen is ${spec.wallpaper.width} x ${spec.wallpaper.height} pixels.
+Wallpaper assets available (full resolution id + the matching settings preview id):
+${JSON.stringify(slots, null, 1)}
+
+App icon assets available (all ${spec.icon.width} x ${spec.icon.height} pixels):
+${JSON.stringify(icons)}
+
+Answer with JSON only, using exactly this shape:
+
+{
+  "name": "short theme name",
+  "summary": "one or two sentences describing the theme",
+  "palette": {
+    "background": "#rrggbb",
+    "primary": "#rrggbb",
+    "secondary": "#rrggbb",
+    "accent": "#rrggbb"
+  },
+  "wallpaper": {
+    "assetId": <one of the full resolution wallpaper ids above>,
+    "previewId": <the matching preview id>,
+    "prompt": "a detailed image prompt for the wallpaper, describing composition, palette, lighting and texture. No text, no logos."
+  },
+  "icons": [
+    { "assetId": <one of the icon ids above>, "name": "<icon name>", "prompt": "a detailed image prompt for this icon. Simple, bold, readable at 112 x 112 pixels. No text." }
+  ]
+}
+
+Pick the wallpaper slot and the icons that fit the idea best. Aim for three to six icons.`;
+}
+
+function normalisePlan(plan, spec) {
+  const out = {
+    name: plan.name || 'Untitled theme',
+    summary: plan.summary || '',
+    palette: plan.palette || {},
+    wallpaper: plan.wallpaper || {},
+    assetPrompts: {},
+  };
+  if (out.wallpaper.assetId && out.wallpaper.prompt) {
+    out.assetPrompts[Number(out.wallpaper.assetId)] = out.wallpaper.prompt;
+    if (out.wallpaper.previewId) {
+      out.assetPrompts[Number(out.wallpaper.previewId)] =
+        `${out.wallpaper.prompt} (the same artwork, shown smaller in the wallpaper picker)`;
+    }
+  }
+  for (const icon of plan.icons || []) {
+    if (icon.assetId && icon.prompt) out.assetPrompts[Number(icon.assetId)] = icon.prompt;
+  }
+  return out;
+}
+
+function renderPlan() {
+  const plan = state.plan;
+  $('planBox').hidden = false;
+  $('planName').textContent = plan.name;
+  $('planSummary').textContent = plan.summary;
+  $('planPalette').innerHTML = Object.values(plan.palette)
+    .filter((c) => /^#[0-9a-f]{6}$/i.test(c || ''))
+    .map((c) => `<span class="swatch" style="background:${c}" title="${c}"></span>`)
+    .join('');
+  $('planWallpaperPrompt').textContent = plan.wallpaper.prompt || '—';
+  $('planIconPrompts').innerHTML = Object.entries(plan.assetPrompts)
+    .filter(([id]) => Number(id) !== Number(plan.wallpaper.assetId))
+    .map(([id, prompt]) => {
+      const asset = state.assets.find((a) => a.id === Number(id));
+      const icon = APP_ICONS.find((i) => i.id === Number(id));
+      return `<li><strong>${escapeHtml(icon?.name || asset?.label || id)}</strong> — ${escapeHtml(prompt)}</li>`;
+    })
+    .join('');
+  $('planAgainBtn').hidden = false;
+
+  // Pre-fill the prompt of the first asset the plan mentions.
+  const first = Object.keys(plan.assetPrompts)[0];
+  if (first && !state.selected) selectAsset(Number(first));
+}
+
+/* --------------------------------------------------------- AI: artwork */
+
+async function generateAsset() {
+  if (!state.firmware || !state.selected) return;
+  const asset = state.assets.find((a) => a.id === state.selected);
+  const prompt = $('assetPrompt').value.trim();
+  if (!prompt) {
+    banner('info', 'Write a prompt first', 'Describe the artwork you want for this asset.');
+    return;
+  }
+  clearBanner();
+  const btn = $('assetGenerateBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> Generating…';
+  try {
+    const key = await currentApiKey();
+    const model = $('imageModelSelect').value;
+    if (!model) throw new ApiError('This provider cannot generate images. Choose Gemini or OpenAI.', { provider: state.provider });
+    const result = await generateImage({
+      provider: state.provider,
+      key,
+      model,
+      prompt,
+      referenceImages: state.references,
+    });
+    const decoded = decodePNG(result.data);
+    const scaled = resizeCover(decoded.rgba, decoded.width, decoded.height, asset.width, asset.height);
+    state.firmware.setImage(asset.id, scaled, asset.width, asset.height);
+    afterAssetChanged(asset.id);
+    banner('ok', 'Artwork generated', `The ${assetName(asset).toLowerCase()} was replaced.`);
+  } catch (error) {
+    reportError(error);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Generate with AI';
+  }
+}
+
+async function uploadAsset(file) {
+  if (!file || !state.firmware || !state.selected) return;
+  const asset = state.assets.find((a) => a.id === state.selected);
+  try {
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    const decoded = decodePNG(bytes);
+    const scaled = resizeCover(decoded.rgba, decoded.width, decoded.height, asset.width, asset.height);
+    state.firmware.setImage(asset.id, scaled, asset.width, asset.height);
+    afterAssetChanged(asset.id);
+    banner('ok', 'Image applied', `Your image was resized to ${asset.width}×${asset.height} and applied.`);
+  } catch (error) {
+    reportError(error);
+  }
+}
+
+function afterAssetChanged(id) {
+  const figure = document.querySelector(`.asset[data-id="${id}"]`);
+  if (figure) {
+    figure.classList.add('modified');
+    drawThumb(figure);
+  }
+  updateModifiedCount();
+  renderPreview();
+  if (state.selected === id) {
+    const canvas = $('editorCanvas');
+    const image = state.firmware.getImage(id);
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d');
+    const data = ctx.createImageData(image.width, image.height);
+    data.data.set(image.rgba);
+    ctx.putImageData(data, 0, 0);
+  }
+}
+
+function updateModifiedCount() {
+  const count = state.firmware?.modifiedCount || 0;
+  $('modifiedCount').textContent = `${count} changed`;
+  $('modifiedCount').className = count ? 'pill ok' : 'pill';
+}
+
+/* -------------------------------------------------------------- recolour */
+
+function renderPresets() {
+  $('presetRow').innerHTML = PRESETS.map((p) => (
+    `<button class="small" data-preset="${p.id}">${escapeHtml(p.label)}</button>`
+  )).join('');
+}
+
+function applyPreset(id) {
+  const preset = PRESETS.find((p) => p.id === id);
+  if (!preset) return;
+  $('hueShift').value = preset.options.hueShift || 0;
+  $('saturation').value = preset.options.saturation ?? 1;
+  $('lightness').value = preset.options.lightness ?? 1;
+  applyRecolor(preset.options);
+}
+
+function applyRecolor(extra = {}) {
+  if (!state.firmware || !state.selected) return;
+  const options = {
+    hueShift: Number($('hueShift').value),
+    saturation: Number($('saturation').value),
+    lightness: Number($('lightness').value),
+    ...extra,
+  };
+  try {
+    state.firmware.recolor(state.selected, options);
+    afterAssetChanged(state.selected);
+    banner('ok', 'Recolour applied', 'The asset was recoloured. Undo by reloading the firmware.');
+  } catch (error) {
+    reportError(error);
+  }
+}
+
+/* ---------------------------------------------------------------- export */
+
+async function exportFirmware() {
+  if (!state.firmware) {
+    banner('info', 'Load a firmware first', 'Choose or upload a firmware before building.');
+    return;
+  }
+  clearBanner();
+  const btn = $('exportBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> Building…';
+  setProgress('exportProgress', 0.1);
+  await new Promise((r) => setTimeout(r, 30));
+  try {
+    const bytes = state.firmware.export();
+    state.exported = bytes;
+    state.exportedName = exportFileName();
+    setProgress('exportProgress', 1);
+    btn.hidden = true;
+    $('downloadBtn2').hidden = false;
+    $('publishBox').hidden = false;
+    $('exportHint').textContent = 'Your themed firmware is ready.';
+    banner('ok', 'Themed IPSW built', `${(bytes.length / 1048576).toFixed(1)} MB — download it or publish it below.`);
+  } catch (error) {
+    reportError(error);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Build themed IPSW';
+  }
+}
+
+function exportFileName() {
+  const device = state.firmware?.device === 6 ? '6' : '7';
+  const slug = (state.plan?.name || 'theme').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'theme';
+  if (device === '6') return `iPod_1.2_36B10147_${slug}_repack.ipsw`;
+  const year = state.sourceKey?.includes('2012') ? '2012' : '2015';
+  return `iPod_1.1.2_39A10023_${year}_${slug}_repack.ipsw`;
+}
+
+function downloadExported() {
+  if (!state.exported) return;
+  const blob = new Blob([state.exported], { type: 'application/octet-stream' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = state.exportedName || 'theme.ipsw';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+/* --------------------------------------------------------------- publish */
+
+async function doPublish() {
+  const token = $('githubToken').value.trim();
+  const name = $('publishName').value.trim() || state.plan?.name || 'Untitled theme';
+  const author = $('publishAuthor').value.trim() || 'anonymous';
+  const status = $('publishStatus');
+  status.className = 'banner show info';
+  status.textContent = 'Publishing…';
+
+  try {
+    const preview = renderGalleryPreview();
+    const result = await publishTheme({
+      token,
+      name,
+      author,
+      description: state.plan?.summary || '',
+      palette: state.plan?.palette || {},
+      ipsw: state.exported,
+      fileName: state.exportedName,
+      previewPng: preview,
+      device: state.firmware?.device === 6 ? 'nano 6' : 'nano 7',
+    });
+    status.className = 'banner show ok';
+    status.innerHTML = `Published! <a href="${result.galleryUrl}" target="_blank" rel="noopener">See it in the gallery</a>.`;
+    $('publishYes').disabled = true;
+    $('publishNo').disabled = true;
+  } catch (error) {
+    status.className = 'banner show error';
+    status.textContent = error.message || 'Publishing failed.';
+  }
+}
+
+/** Render a picture of the theme for the gallery. */
+function renderGalleryPreview() {
+  const width = 240;
+  const height = state.firmware?.device === 6 ? 240 : 432;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+
+  const wallpaperId = wallpaperAssetId();
+  if (wallpaperId) {
+    const image = state.firmware.getImage(wallpaperId);
+    const scaled = resizeCover(image.rgba, image.width, image.height, width, height);
+    const data = ctx.createImageData(width, height);
+    data.data.set(scaled);
+    ctx.putImageData(data, 0, 0);
+  } else {
+    ctx.fillStyle = '#111';
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // Draw the app icons over the wallpaper, like the home screen does.
+  const iconSize = state.firmware?.device === 6 ? 48 : 56;
+  const cols = 4;
+  const gap = 4;
+  const top = height - 150;
+  ctx.font = 'bold 10px sans-serif';
+  ctx.textAlign = 'center';
+  let index = 0;
+  for (const icon of APP_ICONS) {
+    if (!state.firmware?.db.info(icon.id)) continue;
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    const x = col * (iconSize + gap) + gap;
+    const y = top + row * (iconSize + gap + 12);
+    if (y + iconSize > height) break;
+    const image = state.firmware.getImage(icon.id);
+    const scaled = resizeCover(image.rgba, image.width, image.height, iconSize, iconSize);
+    const tmp = document.createElement('canvas');
+    tmp.width = iconSize;
+    tmp.height = iconSize;
+    tmp.getContext('2d').putImageData(new ImageData(scaled, iconSize, iconSize), 0, 0);
+    ctx.drawImage(tmp, x, y);
+    ctx.fillStyle = 'rgba(0,0,0,.65)';
+    ctx.fillText(icon.name, x + iconSize / 2, y + iconSize + 9);
+    index++;
+  }
+
+  return encodePNG(width, height, ctx.getImageData(0, 0, width, height).data);
+}
+
+/* ------------------------------------------------------------ references */
+
+function addReferences(files) {
+  for (const file of files) {
+    if (!file.type.startsWith('image/')) continue;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const bytes = new Uint8Array(await new Blob([reader.result]).arrayBuffer());
+      state.references.push({ name: file.name, mimeType: file.type || 'image/png', data: bytes });
+      renderReferences();
+    };
+    reader.readAsDataURL(file);
+  }
+}
+
+function renderReferences() {
+  $('refGrid').innerHTML = state.references.map((ref, i) => `
+    <figure>
+      <img src="data:${ref.mimeType};base64,${bytesToB64(ref.data)}" alt="${escapeHtml(ref.name)}">
+      <button type="button" data-index="${i}" title="Remove">×</button>
+    </figure>`).join('');
+}
+
+/* ---------------------------------------------------------------- setup */
+
+function updateProviderModels() {
+  const provider = PROVIDERS[state.provider];
+  $('textModelSelect').innerHTML = provider.textModels
+    .map((m) => `<option value="${m}" ${m === provider.defaultTextModel ? 'selected' : ''}>${m}</option>`)
+    .join('');
+  $('imageModelSelect').innerHTML = provider.imageModels.length
+    ? provider.imageModels.map((m) => `<option value="${m}" ${m === provider.defaultImageModel ? 'selected' : ''}>${m}</option>`).join('')
+    : '<option value="">not supported by this provider</option>';
+  $('imageModelSelect').disabled = !provider.imageModels.length;
+}
+
+function bytesToB64(bytes) {
+  let s = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    s += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(s);
+}
+
+function setupDropZone(zone, input, handler) {
+  zone.addEventListener('click', () => input.click());
+  zone.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); }
+  });
+  input.addEventListener('change', () => {
+    handler([...input.files]);
+    input.value = '';
+  });
+  ['dragenter', 'dragover'].forEach((type) => zone.addEventListener(type, (e) => {
+    e.preventDefault();
+    zone.classList.add('over');
+  }));
+  ['dragleave', 'drop'].forEach((type) => zone.addEventListener(type, (e) => {
+    e.preventDefault();
+    zone.classList.remove('over');
+  }));
+  zone.addEventListener('drop', (e) => {
+    const files = [...(e.dataTransfer?.files || [])];
+    if (files.length) handler(files);
+  });
+}
+
+async function init() {
+  renderPresets();
+  updateProviderModels();
+
+  // Provider + key handling.
+  $('providerSelect').addEventListener('change', async () => {
+    state.provider = $('providerSelect').value;
+    updateProviderModels();
+    const stored = loadStoredKeys();
+    $('apiKeyInput').value = stored[state.provider] || '';
+    await refreshKeyStatus();
+  });
+
+  $('rememberKey').addEventListener('change', () => {
+    storeKey(state.provider, $('apiKeyInput').value.trim(), $('rememberKey').checked);
+  });
+
+  const stored = loadStoredKeys();
+  if (stored.gemini) $('apiKeyInput').value = stored.gemini;
+  if (stored.openai) $('apiKeyInput').value = stored.openai;
+  if (stored.anthropic) $('apiKeyInput').value = stored.anthropic;
+  $('rememberKey').checked = !!(stored[state.provider]);
+  await refreshKeyStatus();
+
+  // Firmware.
+  $('downloadBtn').addEventListener('click', downloadFirmware);
+  setupDropZone($('ipswDrop'), $('ipswInput'), (files) => handleUpload(files[0]));
+
+  // Theme plan.
+  $('planBtn').addEventListener('click', createPlan);
+  $('planAgainBtn').addEventListener('click', createPlan);
+  setupDropZone($('refDrop'), $('refInput'), addReferences);
+  $('refGrid').addEventListener('click', (e) => {
+    const button = e.target.closest('button[data-index]');
+    if (!button) return;
+    state.references.splice(Number(button.dataset.index), 1);
+    renderReferences();
+  });
+
+  // Asset editor.
+  $('assetFilters').addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    state.filter = chip.dataset.kind;
+    renderAssetFilters();
+    renderAssets();
+  });
+  $('editorClose').addEventListener('click', resetEditor);
+  $('assetGenerateBtn').addEventListener('click', generateAsset);
+  $('assetUpload').addEventListener('change', (e) => {
+    uploadAsset(e.target.files[0]);
+    e.target.value = '';
+  });
+  $('presetRow').addEventListener('click', (e) => {
+    const button = e.target.closest('button[data-preset]');
+    if (button) applyPreset(button.dataset.preset);
+  });
+  $('recolorApplyBtn').addEventListener('click', () => applyRecolor());
+
+  // Export + publish.
+  $('exportBtn').addEventListener('click', exportFirmware);
+  $('downloadBtn2').addEventListener('click', downloadExported);
+  $('publishYes').addEventListener('click', doPublish);
+  $('publishNo').addEventListener('click', () => {
+    $('publishBox').hidden = true;
+  });
+
+  // Keep the clock in the preview ticking.
+  const tick = () => {
+    const now = new Date();
+    let hours = now.getHours() % 12;
+    if (!hours) hours = 12;
+    $('ipodClock').textContent = `${hours}:${String(now.getMinutes()).padStart(2, '0')}`;
+  };
+  tick();
+  setInterval(tick, 20000);
+}
+
+async function refreshKeyStatus() {
+  const typed = $('apiKeyInput').value.trim();
+  if (typed) {
+    $('keyStatus').textContent = 'your own key';
+    $('keyStatus').className = 'pill ok';
+    return;
+  }
+  if (state.provider === 'gemini') {
+    try {
+      await getDefaultGeminiKey();
+      $('keyStatus').textContent = 'default Gemini key';
+      $('keyStatus').className = 'pill ok';
+    } catch {
+      $('keyStatus').textContent = 'default key unavailable';
+      $('keyStatus').className = 'pill warn';
+    }
+    return;
+  }
+  $('keyStatus').textContent = 'your own key needed';
+  $('keyStatus').className = 'pill warn';
+}
+
+init();

@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iPod nano AI Theme Maker</title>
+<meta name="description" content="Design a custom theme for the iPod nano 6 and 7 with AI. Generate wallpapers and app icons, recolour the firmware, and download a ready-to-restore IPSW.">
+<meta property="og:title" content="iPod nano AI Theme Maker">
+<meta property="og:description" content="AI powered theming for the iPod nano 6 and 7 — generate artwork, recolour the firmware and download a themed IPSW.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%234ade80'/></svg>">
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="./"><span class="brand-dot"></span> iPod nano AI Theme Maker</a>
+  <nav class="topnav">
+    <a href="./" class="active">Maker</a>
+    <a href="themes/">Theme gallery</a>
+    <a href="https://github.com/zevrochon-hash/ipod-nano-ai-theme-maker" target="_blank" rel="noopener">GitHub</a>
+  </nav>
+</header>
+
+<div class="wrap">
+
+  <section class="hero">
+    <h1>Make a theme for your iPod nano</h1>
+    <p>
+      Everything runs in your browser. The firmware is downloaded straight from the
+      source when you ask for it, unpacked and repacked locally, and never uploaded
+      anywhere. Bring your own API key or use the built-in one.
+    </p>
+  </section>
+
+  <div id="statusBanner" class="banner"></div>
+
+  <!-- ------------------------------------------------------------ step 1 -->
+  <section class="card" id="stepFirmware">
+    <div class="card-head">
+      <div>
+        <h2><span class="step">1</span> Choose a firmware</h2>
+        <p>Download Apple's firmware on demand, or bring your own IPSW to modify.</p>
+      </div>
+      <div class="card-actions">
+        <span id="fwStatus" class="pill">no firmware loaded</span>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div>
+        <label class="field">
+          <span>Stock firmware</span>
+          <select id="stockSelect">
+            <option value="">Select a firmware…</option>
+            <option value="7-2012">iPod nano 7 — 2012 revision (iPod Sun, needs the exploit)</option>
+            <option value="7-2015">iPod nano 7 — 2015 revision (recommended)</option>
+            <option value="6">iPod nano 6 — 1.2 (36B10147)</option>
+          </select>
+        </label>
+        <div class="row">
+          <button id="downloadBtn" class="primary">Download & unpack</button>
+          <span class="tiny dim" id="downloadHint">The file is fetched when you click, and is never stored on this site.</span>
+        </div>
+        <div class="progress" id="downloadProgress" style="margin-top:.7rem"><i></i></div>
+      </div>
+
+      <div>
+        <label class="field">
+          <span>Your own IPSW</span>
+          <div class="file-drop" id="ipswDrop" tabindex="0" role="button">
+            Click here or drop an <code>.ipsw</code> file
+            <input type="file" id="ipswInput" accept=".ipsw,application/octet-stream" hidden>
+          </div>
+        </label>
+        <p class="footnote">
+          Any iPod nano 6 or 7 firmware works, including firmwares you have already
+          themed. Modifying it is done entirely on your machine.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------ step 2 -->
+  <section class="card" id="stepAi">
+    <div class="card-head">
+      <div>
+        <h2><span class="step">2</span> AI provider</h2>
+        <p>Use the bundled Gemini key, or bring your own key for any supported provider.</p>
+      </div>
+      <div class="card-actions">
+        <span id="keyStatus" class="pill">default Gemini key</span>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <label class="field">
+        <span>Provider</span>
+        <select id="providerSelect">
+          <option value="gemini">Google Gemini (default key available)</option>
+          <option value="openai">OpenAI (your own key)</option>
+          <option value="anthropic">Anthropic Claude (your own key, text only)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>API key</span>
+        <input type="password" id="apiKeyInput" placeholder="leave empty to use the built-in Gemini key" autocomplete="off" spellcheck="false">
+      </label>
+    </div>
+
+    <div class="row">
+      <label class="field">
+        <span>Text model</span>
+        <select id="textModelSelect"></select>
+      </label>
+      <label class="field">
+        <span>Image model</span>
+        <select id="imageModelSelect"></select>
+      </label>
+      <label class="check shrink" style="margin-bottom:.8rem">
+        <input type="checkbox" id="rememberKey"> Remember this key in this browser
+      </label>
+    </div>
+
+    <details class="disclosure">
+      <summary>How the default key is stored</summary>
+      <p class="tiny dim">
+        The default Gemini key is kept in this repository as an AES-GCM ciphertext and is
+        only decrypted in your browser at the moment it is used. The unlock phrase itself
+        is stored masked, so neither the key nor the phrase can be found by searching
+        this project's source. That protects the key at rest — it cannot hide a key that
+        has to be handed to a browser from the person running that browser. Use your own
+        key if that matters to you.
+      </p>
+    </details>
+  </section>
+
+  <!-- ------------------------------------------------------------ step 3 -->
+  <section class="card" id="stepDesign">
+    <div class="card-head">
+      <div>
+        <h2><span class="step">3</span> Describe your theme</h2>
+        <p>Describe the look you want, or attach reference images and let the AI work from those.</p>
+      </div>
+    </div>
+
+    <label class="field">
+      <span>Theme idea</span>
+      <textarea id="ideaInput" placeholder="A calm underwater theme: deep teal water, pale green light shafts, glassy app icons…"></textarea>
+    </label>
+
+    <label class="field">
+      <span>Reference images (optional)</span>
+      <div class="file-drop" id="refDrop" tabindex="0" role="button">
+        Click here or drop images to use as references
+        <input type="file" id="refInput" accept="image/*" multiple hidden>
+      </div>
+    </label>
+    <div class="ref-grid" id="refGrid"></div>
+
+    <div class="row" style="margin-top:.9rem">
+      <button id="planBtn" class="primary">Create theme plan</button>
+      <button id="planAgainBtn" class="ghost" hidden>Try a different plan</button>
+      <span class="tiny dim" id="planHint">The plan lists the artwork to generate and the palette to use.</span>
+    </div>
+
+    <div id="planBox" hidden style="margin-top:1rem">
+      <div class="row" style="align-items:flex-start">
+        <div style="flex:2 1 320px">
+          <h3 id="planName"></h3>
+          <p id="planSummary" class="dim"></p>
+        </div>
+        <div style="flex:1 1 220px">
+          <span class="tiny dim">Palette</span>
+          <div class="palette" id="planPalette"></div>
+        </div>
+      </div>
+      <hr class="sep">
+      <h4>Wallpaper prompt</h4>
+      <p class="tiny dim" id="planWallpaperPrompt"></p>
+      <h4>Icon prompts</h4>
+      <ul class="tiny dim" id="planIconPrompts"></ul>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------ step 4 -->
+  <section class="card" id="stepAssets">
+    <div class="card-head">
+      <div>
+        <h2><span class="step">4</span> Edit the assets</h2>
+        <p>Pick a wallpaper or an icon, then generate new artwork, recolour it or upload your own.</p>
+      </div>
+      <div class="card-actions">
+        <span id="modifiedCount" class="pill">0 changed</span>
+      </div>
+    </div>
+
+    <div class="grid-side">
+      <div>
+        <div class="asset-groups" id="assetFilters"></div>
+        <div class="asset-grid" id="assetGrid">
+          <p class="dim tiny">Load a firmware to see its assets.</p>
+        </div>
+      </div>
+
+      <aside class="preview-shell">
+        <div class="ipod" id="ipodFrame">
+          <div class="ipod-screen" id="ipodScreen">
+            <div class="ipod-status" id="ipodClock">9:41</div>
+            <div class="ipod-page" id="ipodPage"></div>
+          </div>
+        </div>
+        <div class="preview-tabs" id="previewTabs"></div>
+        <p class="tiny dim" style="text-align:center;margin:0" id="previewCaption">
+          Live preview of the theme
+        </p>
+      </aside>
+    </div>
+
+    <hr class="sep">
+
+    <div id="editorBox" hidden>
+      <div class="card-head">
+        <div>
+          <h3 id="editorTitle">Asset</h3>
+          <p id="editorMeta" class="tiny"></p>
+        </div>
+        <div class="card-actions">
+          <button id="editorClose" class="small ghost">Close</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <canvas id="editorCanvas" width="240" height="240" style="max-width:100%;border-radius:10px;background:#0b0e12"></canvas>
+        </div>
+        <div>
+          <label class="field">
+            <span>Image prompt</span>
+            <textarea id="assetPrompt" style="min-height:80px" placeholder="Describe the artwork…"></textarea>
+          </label>
+          <div class="row">
+            <button id="assetGenerateBtn" class="primary">Generate with AI</button>
+            <label class="btn shrink" style="cursor:pointer">
+              Upload image
+              <input type="file" id="assetUpload" accept="image/*" hidden>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <hr class="sep">
+      <h4>Recolour</h4>
+      <div class="row" id="presetRow" style="margin-bottom:.7rem"></div>
+      <div class="row">
+        <label class="field">
+          <span>Hue shift</span>
+          <input type="range" id="hueShift" min="-180" max="180" value="0" step="1">
+        </label>
+        <label class="field">
+          <span>Saturation</span>
+          <input type="range" id="saturation" min="0" max="2" value="1" step="0.05">
+        </label>
+        <label class="field">
+          <span>Lightness</span>
+          <input type="range" id="lightness" min="0.2" max="2" value="1" step="0.05">
+        </label>
+        <label class="field shrink">
+          <span>&nbsp;</span>
+          <button id="recolorApplyBtn">Apply recolour</button>
+        </label>
+      </div>
+      <p class="footnote" id="recolorNote">
+        Recolouring changes the pixels of the selected asset. Apply it again with
+        different values to keep tuning from the last result.
+      </p>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------ step 5 -->
+  <section class="card" id="stepExport">
+    <div class="card-head">
+      <div>
+        <h2><span class="step">5</span> Export</h2>
+        <p>Write the themed firmware and decide whether to publish it.</p>
+      </div>
+    </div>
+
+    <div class="row">
+      <button id="exportBtn" class="primary">Build themed IPSW</button>
+      <button id="downloadBtn2" hidden class="primary">Download themed IPSW</button>
+      <span class="tiny dim" id="exportHint">Building happens in your browser and can take a moment.</span>
+    </div>
+    <div class="progress" id="exportProgress" style="margin-top:.7rem"><i></i></div>
+
+    <div id="publishBox" hidden style="margin-top:1.2rem">
+      <hr class="sep">
+      <h3>Would you like to make your theme public?</h3>
+      <p class="dim tiny">
+        Publishing adds the theme to the <a href="themes/">theme gallery</a> with a preview
+        image and a link to the finished IPSW. You need a GitHub personal access token with
+        write access to the <code>ipod-nano-ai-theme-maker</code> repository — it is only
+        used for this request and never stored on the site.
+      </p>
+      <div class="row">
+        <label class="field">
+          <span>Theme name</span>
+          <input type="text" id="publishName" placeholder="My theme">
+        </label>
+        <label class="field">
+          <span>Your name</span>
+          <input type="text" id="publishAuthor" placeholder="anonymous">
+        </label>
+      </div>
+      <label class="field">
+        <span>GitHub token</span>
+        <input type="password" id="githubToken" placeholder="ghp_…" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="row">
+        <button id="publishYes" class="primary">Yes, publish it</button>
+        <button id="publishNo" class="ghost">No, keep it private</button>
+      </div>
+      <div id="publishStatus" class="banner" style="margin-top:.8rem"></div>
+    </div>
+  </section>
+
+</div>
+
+<footer class="site">
+  <div class="wrap">
+    <p>
+      Built with <a href="https://github.com/nfzerox/ipod_theme" target="_blank" rel="noopener">ipod_theme</a>
+      and the <a href="https://nano.zeehondie.net/n7g_theme_previewer/" target="_blank" rel="noopener">nano theme previewer</a>.
+      Firmware files belong to Apple; none of them are hosted here.
+    </p>
+  </div>
+</footer>
+
+<script type="module" src="js/ui.js"></script>
+</body>
+</html>

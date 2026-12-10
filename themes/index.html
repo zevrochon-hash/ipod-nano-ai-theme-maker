@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Theme gallery — iPod nano AI Theme Maker</title>
+<meta name="description" content="Themes made with the iPod nano AI theme maker, with previews and downloads.">
+<link rel="stylesheet" href="../css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%234ade80'/></svg>">
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="../"><span class="brand-dot"></span> iPod nano AI Theme Maker</a>
+  <nav class="topnav">
+    <a href="../">Maker</a>
+    <a href="./" class="active">Theme gallery</a>
+    <a href="https://github.com/zevrochon-hash/ipod-nano-ai-theme-maker" target="_blank" rel="noopener">GitHub</a>
+  </nav>
+</header>
+
+<div class="wrap">
+  <section class="hero">
+    <h1>Theme gallery</h1>
+    <p>
+      Themes published by the community with the theme maker. Each card shows what the
+      theme looks like and links to the finished firmware, which you can restore with
+      iTunes or <code>ipodscsi_linux</code>.
+    </p>
+  </section>
+
+  <div id="statusBanner" class="banner"></div>
+
+  <div class="theme-grid" id="themeGrid">
+    <p class="dim">Loading themes…</p>
+  </div>
+
+  <div id="emptyBox" hidden style="text-align:center;padding:3rem 1rem">
+    <h2>No themes published yet</h2>
+    <p class="dim">Be the first — <a href="../">make a theme</a> and publish it when you are happy with it.</p>
+  </div>
+</div>
+
+<footer class="site">
+  <div class="wrap">
+    <p>
+      Firmware files belong to Apple and are hosted as GitHub release assets, not in the
+      repository. Restoring a custom firmware erases the contents of the iPod — back it up first.
+    </p>
+  </div>
+</footer>
+
+<script type="module" src="../js/gallery.js"></script>
+</body>
+</html>
