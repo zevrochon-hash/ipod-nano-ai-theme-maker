@@ -52,9 +52,8 @@
         <label class="field">
           <span>Stock firmware</span>
           <select id="stockSelect">
-            <option value="">Select a firmware…</option>
+            <option value="7-2015" selected>iPod nano 7 — 2015 revision (recommended)</option>
             <option value="7-2012">iPod nano 7 — 2012 revision (iPod Sun, needs the exploit)</option>
-            <option value="7-2015">iPod nano 7 — 2015 revision (recommended)</option>
             <option value="6">iPod nano 6 — 1.2 (36B10147)</option>
           </select>
         </label>
@@ -122,6 +121,12 @@
       </label>
     </div>
 
+    <p class="footnote" id="keyNote">
+      The bundled Gemini key covers the text planning step. Google does not include image
+      generation in its free quota, so drawing artwork needs your own key — any Gemini or
+      OpenAI key works, and recolouring plus firmware building never need one.
+    </p>
+
     <details class="disclosure">
       <summary>How the default key is stored</summary>
       <p class="tiny dim">
@@ -175,6 +180,13 @@
           <div class="palette" id="planPalette"></div>
         </div>
       </div>
+      <div class="row" style="margin-top:.9rem">
+        <button id="generateThemeBtn" class="primary">Generate all the artwork</button>
+        <span class="tiny dim" id="generateThemeHint">
+          Draws every wallpaper and icon the plan lists, one image request each.
+        </span>
+      </div>
+      <div class="progress" id="generateThemeProgress" style="margin-top:.7rem"><i></i></div>
       <hr class="sep">
       <h4>Wallpaper prompt</h4>
       <p class="tiny dim" id="planWallpaperPrompt"></p>

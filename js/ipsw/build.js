@@ -67,6 +67,7 @@ export class ThemeFirmware {
     this.fat = new Fat16(this.img1.body);
     this.db = new SilverDb(this.fat.readFile(SILVER_DB_PATH));
     this._assetCache = null;
+    this._osFirstExplicit = false;
   }
 
   detectDevice() {
@@ -118,6 +119,7 @@ export class ThemeFirmware {
    */
   setOsFirst(enabled) {
     enabled = !!enabled;
+    this._osFirstExplicit = true;
     const disk = this.mse.sections.find((s) => storedSectionName(s) === 'disk');
     const osos = this.mse.sections.find((s) => storedSectionName(s) === 'osos');
     if (!disk || !osos) {
@@ -159,6 +161,16 @@ export class ThemeFirmware {
   /** Enable OS-first ordering. */
   applyDiskSwap() {
     return this.setOsFirst(true);
+  }
+
+  /**
+   * The upstream nano 6 build is OS-first. Apply that default when a theme is
+   * actually built, while keeping a no-edit export a lossless round trip.
+   */
+  _ensureCanonicalOsFirst() {
+    if (this.device === 6 && this.modifiedCount > 0 && !this._osFirstExplicit) {
+      this.setOsFirst(true);
+    }
   }
 
   /**
@@ -223,8 +235,10 @@ export class ThemeFirmware {
       const info = this.db.info(id);
       if (!info) continue;
       let kind = ASSET_KIND.OTHER;
-      if (info.width === 240 && info.height === 432) kind = ASSET_KIND.WALLPAPER;
-      else if (info.width === 112 && info.height === 112) kind = ASSET_KIND.ICON;
+      if ((this.device === 7 && info.width === 240 && info.height === 432)
+        || (this.device === 6 && info.width === 240 && info.height === 240)) {
+        kind = ASSET_KIND.WALLPAPER;
+      } else if (info.width === 112 && info.height === 112) kind = ASSET_KIND.ICON;
       else if (info.height < 240 && info.width < 240 && info.width >= 100) kind = ASSET_KIND.PREVIEW;
       out.push({
         id,
@@ -253,6 +267,7 @@ export class ThemeFirmware {
       throw new Error(`Asset ${id} has to stay ${info.width}x${info.height} pixels`);
     }
     this.db.setImage(id, rgba, info.width, info.height);
+    this._ensureCanonicalOsFirst();
   }
 
   /** Apply a colour adjustment to one asset. */
@@ -261,6 +276,7 @@ export class ThemeFirmware {
     const rgba = Uint8Array.from(image.rgba);
     adjustPixels(rgba, options);
     this.db.setImage(id, rgba, image.width, image.height);
+    this._ensureCanonicalOsFirst();
     return { rgba, width: image.width, height: image.height };
   }
 
@@ -274,6 +290,7 @@ export class ThemeFirmware {
    * @returns {Uint8Array}
    */
   export() {
+    this._ensureCanonicalOsFirst();
     const dbBytes = this.db.serialize();
 
     // Put the new asset database back into the FAT16 volume. The volume keeps

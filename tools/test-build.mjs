@@ -28,7 +28,7 @@ const fw = new ThemeFirmware(bytes);
 console.log(`  device ${fw.deviceLabel}, build ${fw.build}`);
 console.log(`  ${fw.assets().length} assets, ${fw.fat.freeSpaceBytes()} bytes free in rsrc`);
 
-const wallpapers = fw.assets().filter((a) => a.width === 240 && a.height === 432);
+const wallpapers = fw.assets().filter((a) => a.width === 240 && (a.height === 432 || a.height === 240));
 console.log(`  ${wallpapers.length} full size wallpapers`);
 if (!wallpapers.length) { console.error('no wallpapers found'); process.exit(1); }
 
@@ -61,7 +61,7 @@ console.log(`  max delta after export/reimport: ${maxDelta}`);
 check('recoloured pixels survived the export', maxDelta <= 2, `delta ${maxDelta}`);
 
 // Every other asset must be untouched.
-const other = fw2.assets().find((a) => a.id !== target.id && a.width === 240 && a.height === 432);
+const other = fw2.assets().find((a) => a.id !== target.id && a.width === 240 && (a.height === 432 || a.height === 240));
 if (other) {
   const a = fw.getImage(other.id);
   const b = fw2.getImage(other.id);
@@ -84,7 +84,7 @@ check('PNG pixels match exactly', pngDiff === 0, `${pngDiff} pixels differ`);
 
 // Recolour a copy through the PNG path too.
 const copy = Uint8Array.from(before.rgba);
-adjustPixels(copy, { hueTarget: 120, lightness: 1.35 });
+adjustPixels(copy, { hueTarget: 120, lightness: 1.35, lightnessAdd: 0.06 });
 check('adjustPixels changes colours', copy[0] !== before.rgba[0] || copy[1] !== before.rgba[1]);
 
 const outPath = `/tmp/opencode/themed-${Date.now()}.ipsw`;

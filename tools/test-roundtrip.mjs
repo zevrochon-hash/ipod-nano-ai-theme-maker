@@ -7,9 +7,10 @@
 
 import { readFileSync } from 'node:fs';
 import { readZip, readZipEntry, writeZip } from '../js/ipsw/zip.js';
-import { parseMse, writeMse, parseImg1, writeImg1 } from '../js/ipsw/mse.js';
+import { parseMse, writeMse, parseImg1, writeImg1Section } from '../js/ipsw/mse.js';
 import { Fat16 } from '../js/ipsw/fat16.js';
 import { SilverDb } from '../js/ipsw/silverdb.js';
+import { ThemeFirmware } from '../js/ipsw/build.js';
 
 const args = process.argv.slice(2);
 const path = args.find((a) => !a.startsWith('--'));
@@ -139,7 +140,7 @@ const img12 = parseImg1(rsrc2.body);
 const fat3 = new Fat16(img12.body);
 fat3.writeFile(dbPath, reserialised);
 img12.body = fat3.volume;
-rsrc2.body = writeImg1(img12);
+rsrc2.body = writeImg1Section(img12, { device });
 
 const mseOut = writeMse(mse2);
 check('MSE re-serialises byte-identically', Buffer.compare(Buffer.from(mseOut), Buffer.from(mseBytes)) === 0,

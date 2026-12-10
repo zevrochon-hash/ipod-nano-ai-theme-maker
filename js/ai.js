@@ -13,12 +13,15 @@ import { decryptSecret } from './crypto.js';
 
 /** Error thrown when a provider reports a usage limit. */
 export class BusyError extends Error {
-  constructor(message, { provider, retryAfter = null } = {}) {
+  constructor(message, { provider, retryAfter = null, quota = false } = {}) {
     super(message);
     this.name = 'BusyError';
     this.code = 'busy';
     this.provider = provider;
     this.retryAfter = retryAfter;
+    // True when the provider says the quota itself is exhausted (rather than a
+    // temporary overload), which is what the bundled key does for images.
+    this.quota = quota;
   }
 }
 
@@ -146,9 +149,10 @@ async function request(url, options, provider) {
       const body = await response.json();
       detail = body?.error?.message || body?.message || '';
     } catch { /* not json */ }
+    const quota = /quota|exceeded|billing/i.test(detail);
     throw new BusyError(
       detail || `${PROVIDERS[provider]?.label || provider} is busy right now — the free tier usage limit was reached.`,
-      { provider, retryAfter },
+      { provider, retryAfter, quota },
     );
   }
 

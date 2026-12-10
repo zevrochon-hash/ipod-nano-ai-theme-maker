@@ -90,7 +90,7 @@ export function applyVariant(firmware, variant) {
   // the other way round. Both known-good reference firmwares confirm this.
   const wantOsFirst = variant !== '2012';
   if (isOsFirst(firmware) !== wantOsFirst) {
-    firmware.setDiskSwap(true);
+    firmware.setOsFirst(wantOsFirst);
   }
 
   if (variant === '2012') {

@@ -76,8 +76,23 @@ function formatDuration(seconds) {
   return `${hours} hour${hours === 1 ? '' : 's'}`;
 }
 
-function reportError(error) {
+function defaultKeyImageNotice(error) {
+  const typedKey = $('apiKeyInput')?.value.trim();
+  if (error instanceof BusyError && error.quota && state.provider === 'gemini' && !typedKey) {
+    return 'Google gives the default key a free text quota but no image quota, so image generation needs a key of your own. '
+      + 'Add a Gemini API key in step 2 — the free tier includes image models — or switch to OpenAI with your own key. '
+      + 'Recolouring and building the firmware work without one.';
+  }
+  return null;
+}
+
+function reportError(error, kind = '') {
   if (error instanceof BusyError) {
+    const notice = kind === 'image' ? defaultKeyImageNotice(error) : null;
+    if (notice) {
+      banner('error', 'The bundled Gemini key cannot generate images', notice);
+      return;
+    }
     busyBanner(error);
   } else if (error instanceof ApiError) {
     banner('error', 'Something went wrong', error.message);
@@ -542,6 +557,80 @@ function renderPlan() {
 
 /* --------------------------------------------------------- AI: artwork */
 
+/**
+ * Draw every piece of artwork the current plan asks for, one request at a
+ * time, so a usage limit stops the run cleanly instead of half-applying many
+ * parallel requests.
+ */
+async function generateTheme() {
+  if (!state.firmware || !state.plan) {
+    banner('info', 'Create a theme plan first', 'Describe your idea in step 3, then generate the artwork.');
+    return;
+  }
+  const entries = Object.entries(state.plan.assetPrompts)
+    .map(([id, prompt]) => ({ id: Number(id), prompt }))
+    .filter(({ id }) => state.firmware.db.info(id));
+  if (!entries.length) {
+    banner('info', 'Nothing to generate', 'The plan did not name any assets. Try a different plan.');
+    return;
+  }
+
+  clearBanner();
+  const btn = $('generateThemeBtn');
+  btn.disabled = true;
+  setProgress('generateThemeProgress', 0);
+  let done = 0;
+  let lastId = null;
+  try {
+    const key = await currentApiKey();
+    const model = $('imageModelSelect').value;
+    if (!model) throw new ApiError('This provider cannot generate images. Choose Gemini or OpenAI.', { provider: state.provider });
+
+    for (const [index, item] of entries.entries()) {
+      const info = state.firmware.db.info(item.id);
+      if (!info) continue;
+      btn.innerHTML = `<span class="spinner"></span> Generating ${index + 1} of ${entries.length}`;
+      const result = await generateImage({
+        provider: state.provider,
+        key,
+        model,
+        prompt: item.prompt,
+        referenceImages: state.references,
+      });
+      const decoded = decodePNG(result.data);
+      const scaled = resizeCover(decoded.rgba, decoded.width, decoded.height, info.width, info.height);
+      state.firmware.setImage(item.id, scaled, info.width, info.height);
+      afterAssetChanged(item.id);
+      lastId = item.id;
+      done++;
+      setProgress('generateThemeProgress', done / entries.length);
+    }
+
+    banner('ok', 'Theme generated',
+      `Drew ${done} pieces of artwork. Review them in step 4, tweak anything you like, then build the firmware.`);
+  } catch (error) {
+    if (done) {
+      const notice = defaultKeyImageNotice(error);
+      if (notice) {
+        banner('error', 'Generation stopped', `${done} of ${entries.length} images were drawn, then the default key ran out of image quota. ${notice}`);
+      } else if (error instanceof BusyError) {
+        banner('busy', 'The AI service is busy right now',
+          `${done} of ${entries.length} images were drawn before the usage limit was reached. `
+          + (error.retryAfter ? `Try again in about ${formatDuration(error.retryAfter)}.` : 'Try again a little later.'));
+      } else {
+        banner('error', 'Generation stopped', `${done} of ${entries.length} images were drawn: ${error.message}`);
+      }
+      console.error(error);
+    } else {
+      reportError(error, 'image');
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Generate all the artwork';
+    if (lastId !== null) selectAsset(lastId);
+  }
+}
+
 async function generateAsset() {
   if (!state.firmware || !state.selected) return;
   const asset = state.assets.find((a) => a.id === state.selected);
@@ -571,7 +660,7 @@ async function generateAsset() {
     afterAssetChanged(asset.id);
     banner('ok', 'Artwork generated', `The ${assetName(asset).toLowerCase()} was replaced.`);
   } catch (error) {
-    reportError(error);
+    reportError(error, 'image');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Generate with AI';
@@ -936,6 +1025,7 @@ async function init() {
 
   // Firmware.
   $('downloadBtn').addEventListener('click', downloadFirmware);
+  $('generateThemeBtn')?.addEventListener('click', generateTheme);
   setupDropZone($('ipswDrop'), $('ipswInput'), (files) => handleUpload(files[0]));
 
   // Theme plan.

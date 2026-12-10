@@ -24,7 +24,8 @@ spotlightishere's [silverutil](https://github.com/spotlightishere/silverutil).
 
 - **Generate a whole theme from a prompt.** Gemini reads the theme guidelines
   and turns your idea into a plan: a palette, a list of wallpapers and app
-  icons, and generation prompts for each one. It then draws every image.
+  icons, and generation prompts for each one. One click then draws every piece
+  of artwork in the plan.
 - **Generate or recolour individual assets.** Pick any asset from the firmware,
   describe it, or use the hue / saturation / lightness controls to recolour it.
   The classic request — *"make it a lighter shade of green"* — is one slider.
@@ -57,7 +58,10 @@ The default Gemini key is **shipped encrypted** in `js/secret.js`
 (AES-256-GCM, key derived with PBKDF2-SHA-256). This keeps it out of casual
 sight, but be honest with yourself: *a key that a browser can use is a key a
 determined visitor can recover*. It is obfuscation, not secrecy. The free tier
-of the default key has no image quota, so image generation needs your own key.
+of the default key covers the text model but **has no image quota**, so the
+maker says so up front and asks for your own key before drawing artwork.
+Recolouring, uploading artwork and building the firmware all work without any
+key.
 
 Bring your own key in the **Theme plan** card. "Remember this key" keeps it in
 `localStorage`; otherwise it lives only in the page.
