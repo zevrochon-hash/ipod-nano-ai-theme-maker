@@ -11,7 +11,7 @@
 <body>
 
 <header class="topbar">
-  <a class="brand" href="../"><span class="brand-dot"></span> iPod nano AI Theme Maker</a>
+  <a class="brand" href="/ipod-nano-ai-theme-maker/"><span class="brand-dot"></span> iPod nano AI Theme Maker</a>
   <nav class="topnav">
     <a href="/ipod-nano-ai-theme-maker/">Maker</a>
     <a href="./" class="active">Theme gallery</a>
@@ -37,7 +37,7 @@
 
   <div id="emptyBox" hidden style="text-align:center;padding:3rem 1rem">
     <h2>No themes published yet</h2>
-    <p class="dim">Be the first — <a href="../">make a theme</a> and publish it when you are happy with it.</p>
+    <p class="dim">Be the first — <a href="/ipod-nano-ai-theme-maker/">make a theme</a> and publish it when you are happy with it.</p>
   </div>
 </div>
 
@@ -50,24 +50,170 @@
   </div>
 </footer>
 
-<script type="module" src="/ipod-nano-ai-theme-maker/js/gallery.js"></script>
 <script>
-  // Fallback: if module doesn't load, show error
-  setTimeout(() => {
-    const grid = document.getElementById('themeGrid');
-    if (grid && grid.textContent.includes('Loading themes')) {
-      grid.innerHTML = '<p class="dim tiny" style="color: var(--danger);">Failed to load themes. JavaScript module error. <a href="/ipod-nano-ai-theme-maker/">Try the maker</a>.</p>';
-      console.error('Gallery module failed to load or execute');
-    }
-  }, 5000);
+(function() {
+  const $ = (id) => document.getElementById(id);
   
-  // Test if modules work at all
-  console.log('Gallery page loaded, testing module support...');
-  import('/ipod-nano-ai-theme-maker/js/gallery.js').then(() => {
-    console.log('Gallery module loaded successfully');
-  }).catch(err => {
-    console.error('Gallery module failed:', err);
-  });
+  function escapeHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+  }
+  
+  function formatSize(bytes) {
+    if (!bytes) return '';
+    if (bytes > 1048576) return (bytes / 1048576).toFixed(1) + ' MB';
+    return Math.round(bytes / 1024) + ' KB';
+  }
+  
+  function formatDate(iso) {
+    try {
+      return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    } catch {
+      return '';
+    }
+  }
+  
+  function variantLabel(variant) {
+    if (variant === '6g') return 'nano 6';
+    if (variant === '2012') return 'nano 7 · 2012 (untethered)';
+    return 'nano 7 · 2015';
+  }
+  
+  async function loadManifest() {
+    const stamp = Date.now();
+    const candidates = [
+      'https://raw.githubusercontent.com/zevrochon-hash/ipod-nano-ai-theme-maker/main/data/themes.json?cachebust=' + stamp,
+      '/ipod-nano-ai-theme-maker/data/themes.json?cachebust=' + stamp
+    ];
+    
+    for (const url of candidates) {
+      try {
+        const response = await fetch(url, { headers: { Accept: 'application/json' } });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const data = await response.json();
+        return Array.isArray(data) ? data : [];
+      } catch (error) {
+        console.warn('Failed to load manifest from', url, error);
+      }
+    }
+    throw new Error('Could not load the theme list from any source');
+  }
+  
+  function render(manifest) {
+    const grid = $('themeGrid');
+    grid.innerHTML = '';
+    if (!manifest.length) {
+      $('emptyBox').hidden = false;
+      return;
+    }
+    $('emptyBox').hidden = true;
+    
+    for (const theme of manifest) {
+      const card = document.createElement('article');
+      card.className = 'theme-card';
+      card.id = theme.id;
+      
+      const shot = document.createElement('div');
+      shot.className = 'shot';
+      if (theme.preview) {
+        const img = document.createElement('img');
+        img.src = theme.preview;
+        img.alt = 'Preview of the ' + escapeHtml(theme.name) + ' theme';
+        img.loading = 'lazy';
+        shot.appendChild(img);
+      }
+      card.appendChild(shot);
+      
+      const body = document.createElement('div');
+      body.className = 'body';
+      
+      const title = document.createElement('h3');
+      title.textContent = theme.name;
+      body.appendChild(title);
+      
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = 'by ' + escapeHtml(theme.author || 'anonymous') + ' · ' + escapeHtml(theme.device || 'nano 7') + ' · ' + formatDate(theme.createdAt);
+      body.appendChild(meta);
+      
+      if (theme.description) {
+        const desc = document.createElement('p');
+        desc.className = 'desc';
+        desc.textContent = theme.description;
+        body.appendChild(desc);
+      }
+      
+      const palette = Object.values(theme.palette || {}).filter((c) => /^#[0-9a-f]{6}$/i.test(c));
+      if (palette.length) {
+        const row = document.createElement('div');
+        row.className = 'palette';
+        row.innerHTML = palette.map((c) => '<span class="swatch" style="background:' + escapeHtml(c) + '" title="' + escapeHtml(c) + '"></span>').join('');
+        body.appendChild(row);
+      }
+      
+      const actions = document.createElement('div');
+      actions.className = 'card-actions';
+      if (theme.ipsw) {
+        const link = document.createElement('a');
+        link.className = 'btn primary';
+        link.href = theme.ipsw;
+        link.rel = 'noopener';
+        link.textContent = 'Download IPSW';
+        actions.appendChild(link);
+        const size = document.createElement('span');
+        size.className = 'tiny dim';
+        size.textContent = [formatSize(theme.size), theme.ipswName].filter(Boolean).join(' · ');
+        actions.appendChild(size);
+      } else if (theme.status === 'failed') {
+        const note = document.createElement('span');
+        note.className = 'pill warn tiny';
+        note.textContent = 'build failed';
+        actions.appendChild(note);
+      } else {
+        const note = document.createElement('span');
+        note.className = 'pill warn tiny';
+        note.textContent = 'building the IPSW…';
+        actions.appendChild(note);
+      }
+      
+      if (theme.variant) {
+        const variant = document.createElement('span');
+        variant.className = 'tiny dim';
+        variant.textContent = variantLabel(theme.variant);
+        actions.appendChild(variant);
+      }
+      body.appendChild(actions);
+      
+      if (theme.error) {
+        const error = document.createElement('p');
+        error.className = 'tiny dim';
+        error.textContent = theme.error;
+        body.appendChild(error);
+      }
+      
+      card.appendChild(body);
+      grid.appendChild(card);
+    }
+  }
+  
+  async function init() {
+    try {
+      const manifest = await loadManifest();
+      render(manifest);
+    } catch (error) {
+      const banner = $('statusBanner');
+      banner.className = 'banner error show';
+      banner.textContent = 'Could not load the theme list: ' + error.message;
+      $('themeGrid').innerHTML = '';
+      $('emptyBox').hidden = true;
+    }
+  }
+  
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
 </script>
 </body>
 </html>
