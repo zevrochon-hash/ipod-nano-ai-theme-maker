@@ -52,7 +52,10 @@
 
 <script>
 (function() {
-  console.log('Gallery script starting...');
+  // Immediate test
+  document.write('<!-- Gallery script loaded -->');
+  console.log('Gallery script loaded');
+  
   const $ = (id) => document.getElementById(id);
   
   function escapeHtml(s) {
@@ -216,11 +219,9 @@
     }
   }
   
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
-  }
+  // Run immediately
+  console.log('Gallery script running init...');
+  init();
 })();
 </script>
 </body>
