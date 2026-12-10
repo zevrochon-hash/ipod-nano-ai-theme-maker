@@ -16,8 +16,7 @@
     "ipsw": null,
     "ipswName": "iPod_1.1.2_39A10023_Emerald_Sunrise.ipsw",
     "size": 0,
-    "status": "failed",
-    "builtAt": "2026-12-10T14:51:52.243Z",
-    "error": "unexpected EOF"
+    "status": "building",
+    "builtAt": "2026-12-10T14:51:52.243Z"
   }
 ]
