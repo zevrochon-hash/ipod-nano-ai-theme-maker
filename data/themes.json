@@ -3,7 +3,7 @@
     "id": "emerald-sunrise-mxhod70s",
     "name": "Emerald Sunrise",
     "author": "ZeOne",
-    "description": "A demo theme: the stock wallpaper warmed into a lighter green, published to check the whole pipeline.",
+    "description": "The stock wallpaper tinted emerald and lifted, with the original icons. A demo theme published by the maker itself — no AI key needed for this one.",
     "palette": {
       "accent": "#4ade80",
       "background": "#0f2d1c",
@@ -13,10 +13,10 @@
     "variant": "2015",
     "createdAt": "2026-12-10T14:51:19.542Z",
     "preview": "https://raw.githubusercontent.com/zevrochon-hash/ipod-nano-ai-theme-maker/main/themes/previews/emerald-sunrise-mxhod70s.png",
-    "ipsw": "https://github.com/zevrochon-hash/ipod-nano-ai-theme-maker/releases/download/themes/emerald-sunrise-mxhod70s.ipsw",
+    "ipsw": null,
     "ipswName": "iPod_1.1.2_39A10023_Emerald_Sunrise.ipsw",
-    "size": 193264632,
-    "status": "ready",
+    "size": 0,
+    "status": "building",
     "builtAt": "2026-12-10T14:51:52.243Z"
   }
 ]
