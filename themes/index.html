@@ -51,5 +51,14 @@
 </footer>
 
 <script type="module" src="../js/gallery.js"></script>
+<script>
+  // Fallback: if module doesn't load, show error
+  setTimeout(() => {
+    const grid = document.getElementById('themeGrid');
+    if (grid && grid.textContent.includes('Loading themes')) {
+      grid.innerHTML = '<p class="dim tiny" style="color: var(--danger);">Failed to load themes. JavaScript module error. <a href="../">Try the maker</a>.</p>';
+    }
+  }, 5000);
+</script>
 </body>
 </html>
