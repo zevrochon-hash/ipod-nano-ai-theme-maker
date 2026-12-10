@@ -5,12 +5,31 @@
 // other byte of the firmware stays exactly as Apple shipped it.
 
 import { readZip, readZipEntry, writeZip } from './zip.js';
-import { parseMse, writeMse, parseImg1, writeImg1 } from './mse.js';
+import { parseMse, writeMse, parseImg1, writeImg1Section } from './mse.js';
 import { Fat16 } from './fat16.js';
 import { SilverDb } from './silverdb.js';
 import { adjustPixels } from './recolor.js';
 
 const SILVER_DB_PATH = ['Resources', 'UI', 'SilverImagesDB.LE.bin'];
+
+const DISK_NAME_BYTES = Uint8Array.of(0x6b, 0x73, 0x69, 0x64); // "ksid"
+const OSOS_NAME_BYTES = Uint8Array.of(0x73, 0x6f, 0x73, 0x6f); // "soso"
+
+function bytesEqual(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function storedSectionName(section) {
+  let name = '';
+  for (let i = section.nameBytes.length - 1; i >= 0; i--) {
+    name += String.fromCharCode(section.nameBytes[i]);
+  }
+  return name;
+}
 
 export const ASSET_KIND = {
   WALLPAPER: 'wallpaper',
@@ -67,13 +86,130 @@ export class ThemeFirmware {
     return this.device === 7 ? 'iPod nano 7th generation' : 'iPod nano 6th generation';
   }
 
-  /** Firmware build identifier, e.g. "1.1.2". */
+  /**
+   * True when the section named "osos" has a lower device offset than the
+   * section named "disk".
+   * @returns {boolean}
+   */
+  getOsFirst() {
+    const disk = this.mse.sections.find((s) => storedSectionName(s) === 'disk');
+    const osos = this.mse.sections.find((s) => storedSectionName(s) === 'osos');
+    if (!disk || !osos) {
+      throw new Error('Firmware must contain both disk and osos sections');
+    }
+    return osos.devOffset < disk.devOffset;
+  }
+
+  /** Whether the disk/osos names are in OS-first order. */
+  get diskSwapped() {
+    return this.getOsFirst();
+  }
+
+  /**
+   * Put the disk/osos section names into OS-first or disk-first order.
+   *
+   * Only the four-byte name fields in the MSE table are changed; the section
+   * payloads, device offsets and lengths stay exactly where they are. The
+   * names are stored backwards on disk ("disk" is "ksid" and "osos" is
+   * "soso").
+   *
+   * @param {boolean} enabled
+   * @returns {ThemeFirmware}
+   */
+  setOsFirst(enabled) {
+    enabled = !!enabled;
+    const disk = this.mse.sections.find((s) => storedSectionName(s) === 'disk');
+    const osos = this.mse.sections.find((s) => storedSectionName(s) === 'osos');
+    if (!disk || !osos) {
+      throw new Error('Firmware must contain both disk and osos sections');
+    }
+
+    const isOsFirst = osos.devOffset < disk.devOffset;
+    if (enabled === isOsFirst) return this;
+
+    const diskBytes = Uint8Array.from(disk.nameBytes);
+    const ososBytes = Uint8Array.from(osos.nameBytes);
+    const validPair = (bytesEqual(diskBytes, DISK_NAME_BYTES) && bytesEqual(ososBytes, OSOS_NAME_BYTES))
+      || (bytesEqual(diskBytes, OSOS_NAME_BYTES) && bytesEqual(ososBytes, DISK_NAME_BYTES));
+    if (!validPair) {
+      throw new Error('Unexpected disk/osos section name bytes');
+    }
+
+    disk.nameBytes.set(ososBytes);
+    osos.nameBytes.set(diskBytes);
+
+    // In OS-first order the lower section has literal "soso" and the upper
+    // one has literal "ksid"; disk-first is the exact inverse.
+    const lower = disk.devOffset < osos.devOffset ? disk : osos;
+    const upper = lower === disk ? osos : disk;
+    const expectedLower = enabled ? OSOS_NAME_BYTES : DISK_NAME_BYTES;
+    const expectedUpper = enabled ? DISK_NAME_BYTES : OSOS_NAME_BYTES;
+    if (!bytesEqual(lower.nameBytes, expectedLower) || !bytesEqual(upper.nameBytes, expectedUpper)) {
+      throw new Error('OS-first swap did not produce the expected section name bytes');
+    }
+
+    return this;
+  }
+
+  /** Alias for setOsFirst(). */
+  setDiskSwap(enabled = true) {
+    return this.setOsFirst(enabled);
+  }
+
+  /** Enable OS-first ordering. */
+  applyDiskSwap() {
+    return this.setOsFirst(true);
+  }
+
+  /**
+   * Set the resource img1 format byte.
+   * @param {3|4} [format] 0x03 or 0x04; omitted toggles the current value
+   * @returns {ThemeFirmware}
+   */
+  setResourceFormat(format) {
+    if (format === undefined) format = this.img1.format === 4 ? 3 : 4;
+    if (format !== 3 && format !== 4) {
+      throw new Error('Resource format must be 0x03 or 0x04');
+    }
+    this.img1.format = format;
+    this.img1.header[7] = format;
+    return this;
+  }
+
+  /** Alias for setResourceFormat(). */
+  setResourceFormatByte(format) {
+    return this.setResourceFormat(format);
+  }
+
+  /** Current resource img1 format byte (0x03 or 0x04). */
+  getResourceFormat() {
+    return this.img1.format;
+  }
+
+  /** Property-style alias for getResourceFormat(). */
+  get resourceFormat() {
+    return this.img1.format;
+  }
+
+  /** Property-style alias for getResourceFormat(). */
+  get resourceFormatByte() {
+    return this.img1.format;
+  }
+
+  /** Firmware version, e.g. "1.1.2". */
   get build() {
     const manifest = this.zipEntryData.get('manifest.plist');
     if (!manifest) return null;
     const text = new TextDecoder('utf-8').decode(manifest);
-    const m = text.match(/ProductBuildVersion[^<]*<string>([^<]+)<\/string>/);
-    return m ? m[1] : null;
+    // Apple's manifest carries <key>ProductVersion</key> for the marketing
+    // version and <key>BuildVersion</key> for the internal one. Prefer the
+    // former, fall back to the latter, then to the legacy key name.
+    const keys = ['ProductVersion', 'BuildVersion', 'ProductBuildVersion'];
+    for (const key of keys) {
+      const m = text.match(new RegExp(`<key>${key}</key>\\s*<string>([^<]+)</string>`));
+      if (m) return m[1];
+    }
+    return null;
   }
 
   /**
@@ -151,18 +287,15 @@ export class ThemeFirmware {
     img1.dataLength = volume.length + img1.footerCertLength + 0x80;
     img1.footerCertOffset = volume.length + 0x80;
 
-    let container = writeImg1(img1);
-    if (this.device === 6) {
-      // The nano 6 stores 0x800 extra padding bytes at the end of every
-      // section body.
-      const padded = new Uint8Array(container.length + 0x800);
-      padded.set(container, 0);
-      container = padded;
-    }
-
     const rsrc = this.rsrc;
+    const container = writeImg1Section(img1, { device: this.device });
+    const expectedSize = this.device === 6 ? rsrc.length + 0x800 : rsrc.length;
+    if (container.length !== expectedSize) {
+      throw new Error(`Resource section size changed unexpectedly (${container.length} != ${expectedSize})`);
+    }
     rsrc.body = container;
-    rsrc.length = this.device === 6 ? container.length - 0x800 : container.length;
+    // The MSE table length is input data: never change it while rebuilding
+    // the resource section.
 
     const mseOut = writeMse(this.mse);
 

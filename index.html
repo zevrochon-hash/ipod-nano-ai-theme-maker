@@ -300,7 +300,9 @@
         Publishing adds the theme to the <a href="themes/">theme gallery</a> with a preview
         image and a link to the finished IPSW. You need a GitHub personal access token with
         write access to the <code>ipod-nano-ai-theme-maker</code> repository — it is only
-        used for this request and never stored on the site.
+        used for this request and never stored on the site. The firmware itself is rebuilt by
+        GitHub Actions from the stock firmware, so the page may say “building…” for a minute
+        or two after you publish.
       </p>
       <div class="row">
         <label class="field">
@@ -321,6 +323,22 @@
         <button id="publishNo" class="ghost">No, keep it private</button>
       </div>
       <div id="publishStatus" class="banner" style="margin-top:.8rem"></div>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------ step 6 -->
+  <section class="card" id="stepGallery">
+    <div class="card-head">
+      <div>
+        <h2><span class="step">★</span> Latest from the gallery</h2>
+        <p>Themes other people published with this tool.</p>
+      </div>
+      <div class="card-actions">
+        <a class="btn" href="themes/">Open the gallery</a>
+      </div>
+    </div>
+    <div class="theme-grid" id="latestThemes">
+      <p class="dim tiny">Loading…</p>
     </div>
   </section>
 

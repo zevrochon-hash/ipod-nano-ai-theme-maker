@@ -9,69 +9,18 @@ import {
   parseJsonResponse, loadStoredKeys, storeKey, getDefaultGeminiKey,
 } from './ai.js';
 import { APP_ICONS, WALLPAPERS_BY_COLOR, DEVICE_SPECS, THEME_GUIDE, categoriseBySize } from './catalog.js';
-import { publishTheme } from './publish.js';
+import { publishTheme, loadManifest } from './publish.js';
+import { FIRMWARE_SOURCES, applyVariant, variantLabel } from './sources.js';
 
 const $ = (id) => document.getElementById(id);
 const encoder = new TextEncoder();
-
-/* -------------------------------------------------------------- sources */
-
-// The 2015 repack is the only firmware that is served with CORS headers, so
-// it doubles as the base for the 2012 revision. The two revisions differ in
-// the manifest and in one byte of the resource section's img1 header, exactly
-// like the upstream ipod_theme build does.
-const NANO7_REPACK_URL = 'https://ipsw.zeehondie.net/iPod_1.1.2_39A10023_2015_repack.ipsw';
-
-const MANIFEST_2012 = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>FirmwarePayload</key>
-    <dict>
-\t\t<key>FirmwareName</key>
-\t\t<string>Firmware.MSE</string>
-\t\t<key>BootloaderName</key>
-\t\t<string>N31.bootloader.rb3</string>
-\t\t<key>BuildVersion</key>
-\t\t<string>37A40005</string>
-\t\t<key>ProductVersion</key>
-\t\t<string>1.0.4</string>
-\t\t<key>UpdaterFamilyID</key>
-\t\t<integer>37</integer>
-\t\t<key>FamilyID</key>
-\t\t<integer>18</integer>
-\t</dict>
-</dict>
-</plist>
-`;
-
-const FIRMWARE_SOURCES = {
-  '7-2015': {
-    label: 'iPod nano 7 — 2015',
-    url: NANO7_REPACK_URL,
-    fileName: 'iPod_1.1.2_39A10023_2015_repack.ipsw',
-    device: 7,
-  },
-  '7-2012': {
-    label: 'iPod nano 7 — 2012',
-    url: NANO7_REPACK_URL,
-    fileName: 'iPod_1.1.2_39A10023_2012_repack.ipsw',
-    device: 7,
-    transform2012: true,
-  },
-  '6': {
-    label: 'iPod nano 6 — 1.2',
-    externalUrl: 'https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/041-1920.20111004.CpeEw/iPod_1.2_36B10147.ipsw',
-    fileName: 'iPod_1.2_36B10147.ipsw',
-    device: 6,
-  },
-};
 
 /* ---------------------------------------------------------------- state */
 
 const state = {
   firmware: null,
   sourceKey: null,
+  variant: '2015',
   assets: [],
   filter: 'wallpaper',
   selected: null,
@@ -217,7 +166,13 @@ async function downloadFirmware() {
 
 async function loadFirmware(bytes, source) {
   const fw = new ThemeFirmware(bytes);
-  if (source?.transform2012) apply2012Transform(fw);
+
+  // Put the firmware into the requested build variant: which of the OS/disk
+  // sections comes first, the resource section's img1 format byte, and (for the
+  // 2012 revision) the manifest the older device expects.
+  const variant = source?.variant || (fw.device === 6 ? '6g' : '2015');
+  applyVariant(fw, variant);
+  state.variant = variant;
 
   state.firmware = fw;
   state.sourceKey = source?.label || 'uploaded firmware';
@@ -225,7 +180,7 @@ async function loadFirmware(bytes, source) {
   state.exported = null;
 
   const spec = DEVICE_SPECS[fw.device];
-  $('fwStatus').textContent = `${fw.deviceLabel}${fw.build ? ` · ${fw.build}` : ''}`;
+  $('fwStatus').textContent = `${fw.deviceLabel}${fw.build ? ` · ${fw.build}` : ''} · ${variantLabel(variant)}`;
   $('fwStatus').className = 'pill ok';
 
   const assets = categoriseBySize(fw.assets());
@@ -239,20 +194,6 @@ async function loadFirmware(bytes, source) {
 
   banner('ok', 'Firmware ready',
     `${fw.assets().length} assets found in ${fw.deviceLabel}. Pick an asset below to theme it.`);
-}
-
-/**
- * Turn the 2015 firmware into the 2012 revision: the resource section uses a
- * different img1 format byte on the 2012 hardware, and the manifest has to
- * advertise the build the 2012 device expects.
- */
-function apply2012Transform(fw) {
-  const rsrc = fw.rsrc;
-  if (rsrc && rsrc.body.length > 8 && rsrc.body[7] === 0x04) {
-    rsrc.body[7] = 0x03;
-  }
-  fw.img1.header[7] = 0x03;
-  fw.zipEntryData.set('manifest.plist', encoder.encode(MANIFEST_2012));
 }
 
 async function handleUpload(file) {
@@ -775,6 +716,20 @@ async function doPublish() {
   status.className = 'banner show info';
   status.textContent = 'Publishing…';
 
+  // Everything the gallery needs: the changed artwork at its native size, a
+  // preview picture of the home screen, and which firmware variant to build.
+  const assets = [...(state.firmware?.db.overrides || new Map())].map(([id, override]) => ({
+    id,
+    width: override.width,
+    height: override.height,
+    rgba: override.rgba,
+  }));
+  if (!assets.length) {
+    status.className = 'banner show error';
+    status.textContent = 'Nothing has been themed yet — change at least one asset before publishing.';
+    return;
+  }
+
   try {
     const preview = renderGalleryPreview();
     const result = await publishTheme({
@@ -783,18 +738,56 @@ async function doPublish() {
       author,
       description: state.plan?.summary || '',
       palette: state.plan?.palette || {},
-      ipsw: state.exported,
-      fileName: state.exportedName,
+      assets,
       previewPng: preview,
-      device: state.firmware?.device === 6 ? 'nano 6' : 'nano 7',
+      device: state.firmware?.device === 6 ? 6 : 7,
+      variant: state.variant,
+      fileName: state.exportedName || exportFileName(),
     });
     status.className = 'banner show ok';
-    status.innerHTML = `Published! <a href="${result.galleryUrl}" target="_blank" rel="noopener">See it in the gallery</a>.`;
+    status.innerHTML = `Saved to the gallery: <a href="${result.galleryUrl}" target="_blank" rel="noopener">${escapeHtml(name)}</a>. `
+      + 'The IPSW is being built by GitHub Actions and will appear on that page in a minute or two.';
     $('publishYes').disabled = true;
     $('publishNo').disabled = true;
   } catch (error) {
     status.className = 'banner show error';
     status.textContent = error.message || 'Publishing failed.';
+  }
+}
+
+/* ------------------------------------------------------------ home gallery */
+
+const LATEST_LIMIT = 8;
+
+async function loadLatestThemes() {
+  const grid = $('latestThemes');
+  if (!grid) return;
+  try {
+    const manifest = await loadManifest();
+    const themes = manifest
+      .filter((theme) => theme.status !== 'failed' && theme.preview)
+      .slice(0, LATEST_LIMIT);
+    if (!themes.length) {
+      grid.innerHTML = '<p class="dim tiny">No themes have been published yet — yours could be the first.</p>';
+      return;
+    }
+    grid.innerHTML = '';
+    for (const theme of themes) {
+      const card = document.createElement('a');
+      card.className = 'theme-card';
+      card.href = `themes/#${encodeURIComponent(theme.id)}`;
+      const ready = theme.status === 'ready';
+      card.innerHTML = `
+        <div class="shot"><img src="${escapeHtml(theme.preview)}" alt="${escapeHtml(theme.name)}" loading="lazy"></div>
+        <div class="body">
+          <h3>${escapeHtml(theme.name)}</h3>
+          <div class="meta">by ${escapeHtml(theme.author || 'anonymous')} · ${escapeHtml(theme.device || 'nano 7')}</div>
+          ${ready ? '' : '<span class="pill warn tiny">building…</span>'}
+        </div>`;
+      grid.appendChild(card);
+    }
+  } catch (error) {
+    grid.innerHTML = `<p class="dim tiny">The gallery could not be loaded right now (${escapeHtml(error.message)}).</p>`;
   }
 }
 
@@ -993,6 +986,9 @@ async function init() {
   };
   tick();
   setInterval(tick, 20000);
+
+  // The latest published themes, further down the page.
+  loadLatestThemes();
 }
 
 async function refreshKeyStatus() {

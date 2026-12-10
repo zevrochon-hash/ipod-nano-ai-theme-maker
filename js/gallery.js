@@ -76,17 +76,43 @@ function render(manifest) {
 
     const actions = document.createElement('div');
     actions.className = 'card-actions';
-    const link = document.createElement('a');
-    link.className = 'btn primary';
-    link.href = theme.ipsw;
-    link.rel = 'noopener';
-    link.textContent = 'Download IPSW';
-    actions.appendChild(link);
-    const size = document.createElement('span');
-    size.className = 'tiny dim';
-    size.textContent = formatSize(theme.size);
-    actions.appendChild(size);
+    if (theme.ipsw) {
+      const link = document.createElement('a');
+      link.className = 'btn primary';
+      link.href = theme.ipsw;
+      link.rel = 'noopener';
+      link.textContent = 'Download IPSW';
+      actions.appendChild(link);
+      const size = document.createElement('span');
+      size.className = 'tiny dim';
+      size.textContent = [formatSize(theme.size), theme.ipswName].filter(Boolean).join(' · ');
+      actions.appendChild(size);
+    } else if (theme.status === 'failed') {
+      const note = document.createElement('span');
+      note.className = 'pill warn tiny';
+      note.textContent = 'build failed';
+      actions.appendChild(note);
+    } else {
+      const note = document.createElement('span');
+      note.className = 'pill warn tiny';
+      note.textContent = 'building the IPSW…';
+      actions.appendChild(note);
+    }
+
+    if (theme.variant) {
+      const variant = document.createElement('span');
+      variant.className = 'tiny dim';
+      variant.textContent = theme.variant === '6g' ? 'nano 6' : `nano 7 · ${theme.variant}`;
+      actions.appendChild(variant);
+    }
     body.appendChild(actions);
+
+    if (theme.error) {
+      const error = document.createElement('p');
+      error.className = 'tiny dim';
+      error.textContent = theme.error;
+      body.appendChild(error);
+    }
 
     card.appendChild(body);
     grid.appendChild(card);

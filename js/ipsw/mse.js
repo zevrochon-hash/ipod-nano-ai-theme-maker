@@ -160,11 +160,10 @@ export function parseImg1(container) {
 
   const bodyOffset = IMG1_PAD_TO;
   const body = container.subarray(bodyOffset, bodyOffset + bodyLength);
-  const sign = container.subarray(bodyOffset + bodyLength, bodyOffset + bodyLength + IMG1_SIGN_SIZE);
-  const cert = container.subarray(
-    bodyOffset + bodyLength + IMG1_SIGN_SIZE,
-    bodyOffset + bodyLength + IMG1_SIGN_SIZE + footerCertLength,
-  );
+  const remainder = container.subarray(bodyOffset + bodyLength);
+  const sign = remainder.subarray(0, IMG1_SIGN_SIZE);
+  const cert = remainder.subarray(IMG1_SIGN_SIZE, IMG1_SIGN_SIZE + footerCertLength);
+  const trailing = remainder.subarray(IMG1_SIGN_SIZE + footerCertLength);
 
   return {
     magic, version, format, entryPoint, bodyLength, dataLength,
@@ -175,22 +174,79 @@ export function parseImg1(container) {
     body,
     sign,
     cert,
+    trailing,
+    remainder,
   };
 }
 
 /**
  * Rebuild an img1 container. Used when the body size changes; when it does
  * not, patching bytes in place is preferable (and what the theme maker does).
+ *
+ * The nano 6 format ends the img1 container after the body. Its signature,
+ * footer certificate and 0x800 bytes of section padding are kept as an
+ * unmodified trailer by writeImg1Section().
+ *
+ * @param {Object} img1
+ * @param {{device?: 6|7}} [opts]
  */
-export function writeImg1(img1) {
+export function writeImg1(img1, opts = {}) {
+  const device = opts.device || 7;
+  const trailerLength = device === 6
+    ? 0
+    : (img1.remainder?.length || img1.sign.length + img1.cert.length + (img1.trailing?.length || 0));
+
   const out = new Uint8Array(
-    IMG1_PAD_TO + img1.body.length + IMG1_SIGN_SIZE + img1.footerCertLength,
+    IMG1_PAD_TO + img1.body.length + trailerLength,
   );
   out.set(img1.header, 0);
   out.set(img1.padding, IMG1_HEADER_SIZE);
   out.set(img1.body, IMG1_PAD_TO);
-  out.set(img1.sign, IMG1_PAD_TO + img1.body.length);
-  out.set(img1.cert, IMG1_PAD_TO + img1.body.length + IMG1_SIGN_SIZE);
+
+  if (device !== 6) {
+    // On the nano 7 the signature and certificate are part of the img1
+    // container. `remainder` contains both and any trailing bytes.
+    const remainder = img1.remainder
+      || new Uint8Array(0);
+    if (remainder.length) {
+      out.set(remainder, IMG1_PAD_TO + img1.body.length);
+    } else {
+      let p = IMG1_PAD_TO + img1.body.length;
+      out.set(img1.sign, p);
+      p += img1.sign.length;
+      out.set(img1.cert, p);
+    }
+  }
+
+  const v = new DataView(out.buffer);
+  v.setUint32(12, img1.bodyLength, true);
+  v.setUint32(16, img1.dataLength, true);
+  v.setUint32(20, img1.footerCertOffset, true);
+
+  return out;
+}
+
+/**
+ * Rebuild the complete resource-section body.
+ *
+ * For the nano 6 this is the upstream img1 container (header, padding and
+ * body), followed by the original signature/certificate and section padding.
+ * Keeping that trailer verbatim makes the section body exactly `length +
+ * 0x800` bytes and leaves every byte outside the edited image database alone.
+ *
+ * @param {Object} img1
+ * @param {{device?: 6|7}} [opts]
+ */
+export function writeImg1Section(img1, opts = {}) {
+  const device = opts.device || 7;
+  if (device !== 6) return writeImg1(img1, opts);
+
+  const trailer = img1.remainder || new Uint8Array(0);
+  const out = new Uint8Array(IMG1_PAD_TO + img1.body.length + trailer.length);
+  out.set(img1.header, 0);
+  out.set(img1.padding, IMG1_HEADER_SIZE);
+  out.set(img1.body, IMG1_PAD_TO);
+  out.set(trailer, IMG1_PAD_TO + img1.body.length);
 
   const v = new DataView(out.buffer);
   v.setUint32(12, img1.bodyLength, true);

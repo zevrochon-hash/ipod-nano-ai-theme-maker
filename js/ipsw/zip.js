@@ -203,7 +203,8 @@ export function writeZip(entries, comment = '') {
     chunks.push(local, payload);
 
     const cdExtra = entry.extra && entry.extra.length ? entry.extra : new Uint8Array(0);
-    const cd = new Uint8Array(46 + nameBytes.length + cdExtra.length + entry.comment.length);
+    const entryComment = entry.comment || new Uint8Array(0);
+    const cd = new Uint8Array(46 + nameBytes.length + cdExtra.length + entryComment.length);
     const cv = new DataView(cd.buffer);
     cv.setUint32(0, SIG_CENTRAL, true);
     cv.setUint16(4, entry.versionMadeBy || 20, true);
@@ -217,14 +218,14 @@ export function writeZip(entries, comment = '') {
     cv.setUint32(24, data.length, true);
     cv.setUint16(28, nameBytes.length, true);
     cv.setUint16(30, cdExtra.length, true);
-    cv.setUint16(32, entry.comment.length, true);
+    cv.setUint16(32, entryComment.length, true);
     cv.setUint16(34, 0, true);
     cv.setUint16(36, entry.internalAttrs || 0, true);
     cv.setUint32(38, entry.externalAttrs || 0, true);
     cv.setUint32(42, offset, true);
     cd.set(nameBytes, 46);
     if (cdExtra.length) cd.set(cdExtra, 46 + nameBytes.length);
-    if (entry.comment.length) cd.set(entry.comment, 46 + nameBytes.length + cdExtra.length);
+    if (entryComment.length) cd.set(entryComment, 46 + nameBytes.length + cdExtra.length);
     central.push(cd);
 
     offset += local.length + payload.length;

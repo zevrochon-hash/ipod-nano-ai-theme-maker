@@ -1,21 +1,45 @@
 // Publishing a finished theme to the public gallery.
 //
-// Everything happens straight from the browser through the GitHub REST API:
-// the finished IPSW goes into a GitHub release (so the firmware file itself is
-// not committed into the repository), the preview picture is committed as a
-// small PNG, and the gallery manifest is updated.
+// A browser cannot upload a ~190 MB release asset by itself: the
+// uploads.github.com endpoint rejects CORS preflight requests, so the request
+// never leaves the page. Instead we use the parts of the GitHub API that do
+// allow cross-origin calls:
+//
+//   1. the browser commits a small "theme patch" (the changed assets as PNGs
+//      plus a little metadata) and the gallery preview,
+//   2. the browser asks a GitHub Actions workflow to rebuild the firmware,
+//   3. the workflow downloads the stock firmware, applies the patch with the
+//      very same JavaScript the browser uses, uploads the finished IPSW to the
+//      public release and marks the gallery entry as ready.
 //
 // The user's token is used for these requests only and is never stored.
+
+import { buildPatchArchive } from './rebuild.js';
 
 const OWNER = 'zevrochon-hash';
 const REPO = 'ipod-nano-ai-theme-maker';
 const BRANCH = 'main';
 const RELEASE_TAG = 'themes';
+const WORKFLOW_FILE = 'publish-theme.yml';
 
 const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
 
-export const GALLERY_URL = `https://${OWNER}.github.io/${REPO}/themes/`;
 export const RAW_BASE = `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}`;
+export const RELEASE_DOWNLOAD_BASE = `https://github.com/${OWNER}/${REPO}/releases/download/${RELEASE_TAG}`;
+
+// The site may be served from github.io or from an account level custom domain,
+// so everything that points back at the site is derived from where we are.
+function siteRoot() {
+  if (typeof location !== 'undefined') {
+    return `${location.origin}${location.pathname.replace(/themes(?:\/.*)?$/, '')}`;
+  }
+  return `https://${OWNER}.github.io/${REPO}/`;
+}
+
+/** Link to the public gallery, from either the maker page or the gallery page. */
+export function galleryUrl() {
+  return `${siteRoot()}themes/`;
+}
 
 class PublishError extends Error {
   constructor(message, detail) {
@@ -33,11 +57,16 @@ async function api(path, { method = 'GET', token, body = null, raw = false } = {
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body) headers['Content-Type'] = 'application/json';
 
-  const response = await fetch(`${API}${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let response;
+  try {
+    response = await fetch(`${API}${path}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (error) {
+    throw new PublishError('Could not reach GitHub — check your connection and try again.');
+  }
 
   const text = await response.text();
   let data = null;
@@ -64,64 +93,87 @@ function toBase64(bytes) {
   return btoa(s);
 }
 
-async function putFile(token, path, bytes, message) {
-  let sha;
-  try {
-    const existing = await api(`/contents/${path}?ref=${BRANCH}`, { token });
-    sha = existing.sha;
-  } catch {
-    sha = undefined; // the file does not exist yet
-  }
-  const payload = { message, content: toBase64(bytes), branch: BRANCH };
-  if (sha) payload.sha = sha;
-  return api(`/contents/${path}`, { method: 'PUT', token, body: payload });
-}
+/**
+ * Commit a set of files in one atomic commit using the Git data API. The
+ * contents API refuses files larger than a megabyte or so; the blob API is
+ * happy with much more, which matters for a patch full of PNGs.
+ *
+ * @param {string} token
+ * @param {Array<{path:string, bytes:Uint8Array}>} files
+ * @param {string} message
+ */
+async function commitFiles(token, files, message) {
+  const ref = await api(`/git/ref/heads/${BRANCH}`, { token });
+  const headSha = ref.object.sha;
+  const head = await api(`/git/commits/${headSha}`, { token });
 
-async function uploadAsset(token, releaseId, name, bytes, contentType, onProgress) {
-  const url = `https://uploads.github.com/repos/${OWNER}/${REPO}/releases/${releaseId}/assets?name=${encodeURIComponent(name)}`;
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', url, true);
-    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-    xhr.setRequestHeader('Content-Type', contentType);
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) onProgress?.(e.loaded / e.total);
-    };
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try { resolve(JSON.parse(xhr.responseText)); } catch { resolve({}); }
-      } else {
-        let detail = xhr.responseText?.slice(0, 300);
-        try { detail = JSON.parse(xhr.responseText).message; } catch { /* keep text */ }
-        reject(new PublishError(`Could not upload the firmware (HTTP ${xhr.status}): ${detail}`));
-      }
-    };
-    xhr.onerror = () => reject(new PublishError('Could not upload the firmware — the request failed.'));
-    xhr.send(bytes);
-  });
-}
-
-async function ensureRelease(token, themeName, description) {
-  try {
-    const existing = await api(`/releases/tags/${RELEASE_TAG}`, { token });
-    return existing;
-  } catch {
-    return api('/releases', {
+  const tree = [];
+  for (const file of files) {
+    const blob = await api('/git/blobs', {
       method: 'POST',
       token,
-      body: {
-        tag_name: RELEASE_TAG,
-        name: 'Published themes',
-        body: `Finished themes built with the iPod nano AI theme maker.\n\nEach asset in this release is a themed firmware; the gallery lists them with previews.`,
-        draft: false,
-        prerelease: false,
-      },
+      body: { content: toBase64(file.bytes), encoding: 'base64' },
     });
+    tree.push({ path: file.path, mode: '100644', type: 'blob', sha: blob.sha });
+  }
+
+  const newTree = await api('/git/trees', {
+    method: 'POST',
+    token,
+    body: { base_tree: head.tree.sha, tree },
+  });
+  const commit = await api('/git/commits', {
+    method: 'POST',
+    token,
+    body: { message, tree: newTree.sha, parents: [headSha] },
+  });
+  await api(`/git/refs/heads/${BRANCH}`, {
+    method: 'PATCH',
+    token,
+    body: { sha: commit.sha, force: false },
+  });
+  return commit.sha;
+}
+
+async function readManifest(token) {
+  try {
+    const data = await api(`/contents/data/themes.json?ref=${BRANCH}`, { token });
+    const base64 = String(data.content || '').replace(/\s+/g, '');
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
   }
 }
 
 function slugify(text) {
   return String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'theme';
+}
+
+function clip(text, max) {
+  const value = String(text ?? '');
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+/**
+ * Build the patch archive: the replacement artwork plus a manifest that tells
+ * the workflow which assets to replace and how to rebuild the firmware.
+ */
+function buildPatch({ id, name, author, description, palette, device, variant, fileName, assets }) {
+  return buildPatchArchive(
+    {
+      id,
+      name: clip(name, 80),
+      author: clip(author, 40),
+      description: clip(description, 400),
+      palette: palette || {},
+      device,
+      variant,
+      fileName: clip(fileName, 120),
+    },
+    assets,
+  );
 }
 
 /**
@@ -133,89 +185,106 @@ function slugify(text) {
  * @param {string} options.author
  * @param {string} options.description
  * @param {Object} options.palette
- * @param {Uint8Array} options.ipsw    the finished firmware
- * @param {string} options.fileName    file name to use for the download
+ * @param {Uint8Array[]} options.assets  the replacement artwork: { id, width, height, rgba }
  * @param {Uint8Array} options.previewPng
- * @param {string} options.device
+ * @param {number} options.device      6 or 7
+ * @param {string} options.variant     '2015', '2012' or '6g'
+ * @param {string} options.fileName    file name to use for the download
  * @param {(fraction:number)=>void} [options.onProgress]
- * @returns {Promise<{id:string, galleryUrl:string, downloadUrl:string}>}
+ * @returns {Promise<{id:string, galleryUrl:string, downloadUrl:string|null}>}
  */
 export async function publishTheme({
-  token, name, author, description, palette, ipsw, fileName, previewPng, device, onProgress,
+  token, name, author, description, palette, assets, previewPng,
+  device, variant, fileName, onProgress,
 }) {
   if (!token) throw new PublishError('A GitHub token is needed to publish.');
-  if (!ipsw) throw new PublishError('There is no finished firmware to publish yet.');
+  if (!assets || !assets.length) {
+    throw new PublishError('There are no changed assets to publish — edit some artwork first.');
+  }
   if (!previewPng) throw new PublishError('There is no preview image to publish yet.');
 
   const id = `${slugify(name)}-${Date.now().toString(36)}`;
-  const assetName = `${id}.ipsw`;
-
-  onProgress?.(0.02);
-  const release = await ensureRelease(token, name, description);
-
-  // Replace an asset with the same name if one is already there.
-  const existingAsset = (release.assets || []).find((a) => a.name === assetName);
-  if (existingAsset) {
-    await api(`/releases/assets/${existingAsset.id}`, { method: 'DELETE', token });
-    release.assets = (release.assets || []).filter((a) => a.id !== existingAsset.id);
-  }
-
-  onProgress?.(0.08);
-  const uploaded = await uploadAsset(
-    token, release.id, assetName, ipsw, 'application/octet-stream',
-    (f) => onProgress?.(0.08 + f * 0.72),
-  );
-
-  onProgress?.(0.84);
+  const patchPath = `themes/patches/${id}.zip`;
   const previewPath = `themes/previews/${id}.png`;
-  await putFile(token, previewPath, previewPng, `Add preview for ${name}`);
 
-  onProgress?.(0.92);
+  onProgress?.(0.05);
+  const patchZip = buildPatch({
+    id, name, author, description, palette, device, variant, fileName, assets,
+  });
+
+  onProgress?.(0.25);
   const manifest = await readManifest(token);
   const entry = {
     id,
-    name: name || 'Untitled theme',
-    author: author || 'anonymous',
-    description: description || '',
+    name: clip(name || 'Untitled theme', 80),
+    author: clip(author || 'anonymous', 40),
+    description: clip(description || '', 400),
     palette: palette || {},
-    device: device || 'nano 7',
+    device: device === 6 ? 'nano 6' : 'nano 7',
+    variant: variant || '2015',
     createdAt: new Date().toISOString(),
     preview: `${RAW_BASE}/${previewPath}`,
-    ipsw: uploaded?.browser_download_url
-      || `https://github.com/${OWNER}/${REPO}/releases/download/${RELEASE_TAG}/${assetName}`,
-    ipswName: fileName || assetName,
-    size: ipsw.length,
+    ipsw: null,
+    ipswName: clip(fileName || `${id}.ipsw`, 120),
+    size: 0,
+    status: 'building',
   };
   manifest.unshift(entry);
-  await putFile(
+
+  onProgress?.(0.4);
+  await commitFiles(
     token,
-    'data/themes.json',
-    new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`),
+    [
+      { path: patchPath, bytes: patchZip },
+      { path: previewPath, bytes: previewPng },
+      { path: 'data/themes.json', bytes: new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`) },
+    ],
     `Add ${entry.name} to the theme gallery`,
   );
 
-  onProgress?.(1);
-  return { id, galleryUrl: `${GALLERY_URL}#${id}`, downloadUrl: entry.ipsw };
-}
-
-async function readManifest(token) {
+  onProgress?.(0.75);
   try {
-    const raw = await api(`/contents/data/themes.json?ref=${BRANCH}`, { token, raw: true });
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+    await api(`/actions/workflows/${WORKFLOW_FILE}/dispatches`, {
+      method: 'POST',
+      token,
+      body: {
+        ref: BRANCH,
+        inputs: {
+          id,
+          patch: patchPath,
+          preview: previewPath,
+        },
+      },
+    });
+  } catch (error) {
+    throw new PublishError(
+      `The theme was saved to the gallery, but the firmware could not be built: ${error.message}`,
+    );
   }
+
+  onProgress?.(1);
+  return { id, galleryUrl: `${galleryUrl()}#${id}`, downloadUrl: null };
 }
 
 /**
  * Read the gallery manifest. Used by the gallery page; works without a token.
  */
 export async function loadManifest() {
-  const response = await fetch(`${RAW_BASE}/data/themes.json?cachebust=${Date.now()}`, {
-    headers: { Accept: 'application/json' },
-  });
-  if (!response.ok) throw new Error(`Could not load the theme list (HTTP ${response.status}).`);
-  const data = await response.json();
-  return Array.isArray(data) ? data : [];
+  const stamp = Date.now();
+  const candidates = [
+    `${RAW_BASE}/data/themes.json?cachebust=${stamp}`,
+    `${siteRoot()}data/themes.json?cachebust=${stamp}`,
+  ];
+  let lastError = null;
+  for (const url of candidates) {
+    try {
+      const response = await fetch(url, { headers: { Accept: 'application/json' } });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      return Array.isArray(data) ? data : [];
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new PublishError(`Could not load the theme list (${lastError?.message || 'unknown error'}).`);
 }

@@ -4,9 +4,11 @@
   "version": "1.0.0",
   "type": "module",
   "description": "AI powered iPod Nano 6/7 theme maker",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "scripts": {
     "test": "node tools/test-roundtrip.mjs",
+    "test:build": "node tools/test-build.mjs",
+    "test:publish": "node --max-old-space-size=4096 tools/test-publish.mjs",
     "build:key": "node tools/encrypt-key.mjs"
   }
 }

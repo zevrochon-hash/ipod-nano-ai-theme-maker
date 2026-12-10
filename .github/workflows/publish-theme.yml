@@ -1,0 +1,52 @@
+name: Publish theme
+
+# Rebuilds a theme that was published from the maker. The browser commits a
+# small patch archive and asks this workflow to turn it into a firmware, because
+# it cannot upload a ~190 MB release asset itself.
+#
+# Everything about the theme (name, author, device, variant, assets) lives in
+# the patch archive, so only the paths are passed in here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: Gallery id of the theme
+        required: true
+      patch:
+        description: Repository path of the patch archive
+        required: true
+      preview:
+        description: Repository path of the preview image
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-${{ inputs.id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the gallery
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Rebuild the firmware and upload it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_ID: ${{ inputs.id }}
+          INPUT_PATCH: ${{ inputs.patch }}
+          INPUT_PREVIEW: ${{ inputs.preview }}
+        run: node --max-old-space-size=6144 tools/publish-theme.mjs
