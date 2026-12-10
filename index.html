@@ -56,8 +56,8 @@
         <label class="field">
           <span>Stock firmware</span>
           <select id="stockSelect">
-            <option value="7-2015" selected>iPod nano 7 — 2015 revision (recommended)</option>
-            <option value="7-2012">iPod nano 7 — 2012 revision (iPod Sun)</option>
+            <option value="7-2015" selected>iPod nano 7 — 2015 revision (recommended, persistent)</option>
+            <option value="7-2012">iPod nano 7 — 2012 revision (iPod Sun untethered)</option>
             <option value="6">iPod nano 6 — 1.2 (36B10147)</option>
           </select>
         </label>
@@ -66,6 +66,12 @@
           <span class="tiny dim" id="downloadHint">The file is fetched when you click, and is never stored on this site.</span>
         </div>
         <div class="progress" id="downloadProgress" style="margin-top:.7rem"><i></i></div>
+        <p class="footnote" style="margin-top:.5rem">
+          The 2012 revision is the untethered jailbreak (iPod Sun). It requires the exploit to install —
+          the bootloader must be patched to accept unsigned firmware. The 2015 revision is persistent
+          and doesn't need an exploit. For nano 6, Apple's CDN blocks browser downloads (no CORS);
+          click the option to download manually, then upload it here.
+        </p>
       </div>
 
       <div>

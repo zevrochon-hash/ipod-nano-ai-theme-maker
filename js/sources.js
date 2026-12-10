@@ -35,14 +35,14 @@ export const MANIFEST_2012 = `<?xml version="1.0" encoding="UTF-8"?>
 
 export const FIRMWARE_SOURCES = {
   '7-2015': {
-    label: 'iPod nano 7 — 2015 (recommended)',
+    label: 'iPod nano 7 — 2015 (recommended, persistent)',
     url: NANO7_REPACK_URL,
     fileName: 'iPod_1.1.2_39A10023_2015_repack.ipsw',
     device: 7,
     variant: '2015',
   },
   '7-2012': {
-    label: 'iPod nano 7 — 2012 (untethered)',
+    label: 'iPod nano 7 — 2012 (iPod Sun, untethered)',
     url: NANO7_REPACK_URL,
     fileName: 'iPod_1.1.2_39A10023_2012_repack.ipsw',
     device: 7,
