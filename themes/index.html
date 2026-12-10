@@ -57,8 +57,17 @@
     const grid = document.getElementById('themeGrid');
     if (grid && grid.textContent.includes('Loading themes')) {
       grid.innerHTML = '<p class="dim tiny" style="color: var(--danger);">Failed to load themes. JavaScript module error. <a href="/ipod-nano-ai-theme-maker/">Try the maker</a>.</p>';
+      console.error('Gallery module failed to load or execute');
     }
   }, 5000);
+  
+  // Test if modules work at all
+  console.log('Gallery page loaded, testing module support...');
+  import('/ipod-nano-ai-theme-maker/js/gallery.js').then(() => {
+    console.log('Gallery module loaded successfully');
+  }).catch(err => {
+    console.error('Gallery module failed:', err);
+  });
 </script>
 </body>
 </html>
