@@ -5,7 +5,7 @@
 // case. The encoder always writes 8-bit RGBA, which is what we need for
 // wallpaper previews and gallery thumbnails.
 
-import { inflateSync, deflateSync } from '../../vendor/fflate.module.js';
+import { inflateSync, unzlibSync, zlibSync } from '../../vendor/fflate.module.js';
 import { crc32 } from './crc32.js';
 
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -62,12 +62,17 @@ export function decodePNG(bytes) {
     throw new Error(`Unsupported PNG bit depth ${bitDepth}`);
   }
 
-  // Concatenate the IDAT chunks and inflate them.
+  // Concatenate the IDAT chunks and inflate them. PNG mandates a zlib
+  // wrapper (RFC 1950), but a few sloppy encoders emit a bare deflate stream,
+  // so detect the header and fall back.
   const total = idat.reduce((a, c) => a + c.length, 0);
   const compressed = new Uint8Array(total);
   let q = 0;
   for (const c of idat) { compressed.set(c, q); q += c.length; }
-  const raw = inflateSync(compressed);
+  const cmf = compressed[0] || 0;
+  const flg = compressed[1] || 0;
+  const isZlib = total >= 2 && (cmf & 0x0f) === 8 && ((cmf << 8) | flg) % 31 === 0;
+  const raw = isZlib ? unzlibSync(compressed) : inflateSync(compressed);
 
   const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colorType];
   if (!channels) throw new Error(`Unsupported PNG colour type ${colorType}`);
@@ -178,7 +183,8 @@ export function encodePNG(width, height, rgba) {
   ihdr[11] = 0;  // filter
   ihdr[12] = 0;  // interlace
   chunks.push(chunk('IHDR', ihdr));
-  chunks.push(chunk('IDAT', deflateSync(raw, { level: 9 })));
+  // PNG expects a zlib stream (RFC 1950), not a bare deflate stream.
+  chunks.push(chunk('IDAT', zlibSync(raw, { level: 9 })));
   chunks.push(chunk('IEND', new Uint8Array(0)));
 
   const out = new Uint8Array(8 + chunks.reduce((a, c) => a + c.length, 0));
