@@ -1,5 +1,24 @@
 [
   {
+    "id": "river-stone-mxhoyaw3",
+    "name": "River Stone",
+    "author": "ZeOne",
+    "description": "A second demo, this time for the nano 6: its 240x240 wallpaper shifted towards teal. Published to exercise the nano 6 rebuild path.",
+    "palette": {
+      "accent": "#5eead4",
+      "background": "#062a25",
+      "text": "#ecfeff"
+    },
+    "device": "nano 6",
+    "variant": "6g",
+    "createdAt": "2026-12-10T15:07:43.817Z",
+    "preview": "https://raw.githubusercontent.com/zevrochon-hash/ipod-nano-ai-theme-maker/main/themes/previews/river-stone-mxhoyaw3.png",
+    "ipsw": null,
+    "ipswName": "iPod_1.2_36B10147_River_Stone.ipsw",
+    "size": 0,
+    "status": "building"
+  },
+  {
     "id": "emerald-sunrise-mxhod70s",
     "name": "Emerald Sunrise",
     "author": "ZeOne",
