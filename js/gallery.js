@@ -1,6 +1,6 @@
 // Theme gallery page.
 
-import { loadManifest } from './publish.js';
+import { loadManifest } from '../js/publish.js';
 
 const $ = (id) => document.getElementById(id);
 
