@@ -52,8 +52,11 @@
 
 <script>
 (function() {
-  // Immediate test
-  document.write('<!-- Gallery script loaded -->');
+  // Immediate visual test
+  const testDiv = document.createElement('div');
+  testDiv.style.cssText = 'position:fixed;top:10px;right:10px;background:var(--accent);color:var(--accent-ink);padding:8px;border-radius:4px;z-index:9999;font-size:12px;';
+  testDiv.textContent = 'JS running';
+  document.body.appendChild(testDiv);
   console.log('Gallery script loaded');
   
   const $ = (id) => document.getElementById(id);
