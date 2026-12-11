@@ -77,6 +77,17 @@ export const PROVIDERS = {
     textModels: ['claude-3-5-haiku-latest', 'claude-haiku-4-5-20251001'],
     imageModels: [],
   },
+  // Free cloud image generation via Pollinations.ai (no API key required)
+  pollinations: {
+    id: 'pollinations',
+    label: 'Pollinations (Free Cloud)',
+    needsKey: false,
+    hasImages: true,
+    defaultTextModel: null,
+    defaultImageModel: 'flux',
+    textModels: [],
+    imageModels: ['flux', 'gptimage', 'midjourney', 'dalle3'],
+  },
 };
 
 let cachedDefaultKey = null;
@@ -347,7 +358,26 @@ export async function generateImage({ provider, key, model, prompt, referenceIma
     throw new ApiError('OpenAI returned no image.', { provider, body: data });
   }
 
-  throw new ApiError(`${PROVIDERS[provider].label} cannot generate images. Pick Gemini or OpenAI for image generation.`, { provider });
+  // Pollinations.ai - free cloud image generation (no API key required)
+  if (provider === 'pollinations') {
+    const pollinationsModel = model || 'flux';
+    // Build URL with prompt and options
+    const encodedPrompt = encodeURIComponent(prompt);
+    const url = `https://image.pollinations.ai/prompt/${encodedPrompt}?model=${pollinationsModel}&width=1024&height=1024&nologo=true&private=true&enhance=true`;
+    
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new ApiError(`Pollinations image generation failed: HTTP ${response.status}`, { provider });
+    }
+    
+    const blob = await response.blob();
+    const arrayBuffer = await blob.arrayBuffer();
+    const data = new Uint8Array(arrayBuffer);
+    
+    return { mimeType: response.headers.get('content-type') || 'image/png', data };
+  }
+
+  throw new ApiError(`${PROVIDERS[provider].label} cannot generate images. Pick Gemini, OpenAI, or Pollinations for image generation.`, { provider });
 }
 
 /**

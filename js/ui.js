@@ -151,15 +151,14 @@ async function initLocalAI() {
   
   // Check WebGPU support
   if (!navigator.gpu) {
-    statusEl.textContent = 'WebGPU not available';
-    statusEl.className = 'local-ai-badge warn';
-    noteEl.innerHTML = '<strong>WebGPU not supported in this browser.</strong> Use Chrome/Edge 113+ or Firefox 120+ with WebGPU enabled. On macOS, use Chrome/Edge (Safari WebGPU is experimental). <a href="#" id="showCloudProviders">Show cloud options instead</a>.';
-    $('showCloudProviders')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      $('cloudProvidersBox').hidden = false;
-      noteEl.hidden = true;
-    });
-    return false;
+    statusEl.textContent = 'WebGPU not available — using free cloud AI';
+    statusEl.className = 'local-ai-badge error';
+    noteEl.innerHTML = '<strong>WebGPU not supported in this browser.</strong> Automatically switching to <strong>Pollinations (free cloud AI)</strong> for image generation. No API key needed.';
+    // Auto-select Pollinations as the provider
+    state.provider = 'pollinations';
+    updateProviderModels();
+    $('cloudProvidersBox').hidden = true; // Hide since we're using the free fallback
+    return true; // Successfully configured fallback
   }
   
   try {
@@ -1322,6 +1321,11 @@ async function init() {
     updateProviderModels();
     const stored = loadStoredKeys();
     $('apiKeyInput').value = stored[state.provider] || '';
+    // Hide API key input for pollinations (no key needed)
+    const apiKeyField = $('apiKeyInput').closest('.field');
+    if (apiKeyField) {
+      apiKeyField.style.display = state.provider === 'pollinations' ? 'none' : '';
+    }
     await refreshKeyStatus();
   });
 
@@ -1335,6 +1339,12 @@ async function init() {
   if (stored.anthropic) $('apiKeyInput').value = stored.anthropic;
   $('rememberKey').checked = !!(stored[state.provider]);
   await refreshKeyStatus();
+
+  // Hide API key field for pollinations initially
+  const apiKeyField = $('apiKeyInput').closest('.field');
+  if (apiKeyField) {
+    apiKeyField.style.display = state.provider === 'pollinations' ? 'none' : '';
+  }
 
   updateStepProgress(2, true); // Step 2 complete
   updateStepProgress(3); // Step 3 active
@@ -1417,6 +1427,13 @@ async function refreshKeyStatus() {
   
   if (state.provider === 'local') {
     statusEl.textContent = 'Local AI';
+    statusEl.className = 'local-ai-badge running';
+    return;
+  }
+  
+  // Pollinations doesn't need an API key
+  if (state.provider === 'pollinations') {
+    statusEl.textContent = 'Free cloud AI (no key needed)';
     statusEl.className = 'local-ai-badge running';
     return;
   }
