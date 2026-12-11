@@ -155,21 +155,40 @@ async function initLocalAI() {
       ? 'Xenova/sdxl-turbo' 
       : 'Xenova/stable-diffusion-turbo';
     
-    // Create the pipeline
-    state.localPipeline = await pipeline('text-to-image', modelId, {
-      device: 'webgpu',
-      dtype: 'fp16',
-      progress_callback: (progress) => {
-        if (progress.status === 'downloading') {
-          statusEl.textContent = `Downloading ${Math.round(progress.progress * 100)}%`;
-        } else if (progress.status === 'init') {
-          statusEl.textContent = 'Initializing…';
+    // Try text-to-image pipeline first (for stable diffusion)
+    // Fall back to image-to-image if not available
+    let pipe;
+    try {
+      pipe = await pipeline('text-to-image', modelId, {
+        device: 'webgpu',
+        dtype: 'fp16',
+        progress_callback: (progress) => {
+          if (progress.status === 'downloading') {
+            statusEl.textContent = `Downloading ${Math.round(progress.progress * 100)}%`;
+          } else if (progress.status === 'init') {
+            statusEl.textContent = 'Initializing…';
+          }
         }
-      }
-    });
+      });
+    } catch (pipeError) {
+      // Fallback: try image-to-image pipeline
+      console.warn('text-to-image pipeline failed, trying image-to-image:', pipeError.message);
+      pipe = await pipeline('image-to-image', modelId, {
+        device: 'webgpu',
+        dtype: 'fp16',
+        progress_callback: (progress) => {
+          if (progress.status === 'downloading') {
+            statusEl.textContent = `Downloading ${Math.round(progress.progress * 100)}%`;
+          } else if (progress.status === 'init') {
+            statusEl.textContent = 'Initializing…';
+          }
+        }
+      });
+    }
+    state.localPipeline = pipe;
     
-    // Warm up
-    await state.localPipeline('', { num_inference_steps: 1, guidance_scale: 0.0 });
+    // Warm up with a simple prompt
+    await state.localPipeline('a simple test image', { num_inference_steps: 1, guidance_scale: 0.0 });
     
     statusEl.textContent = 'Local AI ready';
     statusEl.className = 'local-ai-badge running';
@@ -196,6 +215,17 @@ async function initLocalAI() {
   }
 }
 
+// Helper to create a blank white image for img2img pipeline
+function createBlankImage(width, height) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = 'white';
+  ctx.fillRect(0, 0, width, height);
+  return canvas;
+}
+
 async function generateImageLocal(prompt, options = {}) {
   if (!state.localPipeline) {
     throw new Error('Local AI not initialized');
@@ -204,12 +234,21 @@ async function generateImageLocal(prompt, options = {}) {
   const steps = Number($('localStepsSelect').value) || 1;
   const guidance = steps === 1 ? 0.0 : 7.5;
   
-  const result = await state.localPipeline(prompt, {
+  // For image-to-image pipeline, we need an initial image
+  // Create a blank white image as starting point
+  const initImage = options.initImage || createBlankImage(options.width || 512, options.height || 512);
+  
+  const pipelineOptions = {
     num_inference_steps: steps,
     guidance_scale: guidance,
     width: options.width || 512,
     height: options.height || 512,
-  });
+  };
+  
+  // Check if pipeline is image-to-image (needs init image)
+  const isImg2Img = state.localPipeline.task === 'image-to-image';
+  
+  const result = await state.localPipeline(isImg2Img ? initImage : prompt, pipelineOptions);
   
   // Transformers.js returns a canvas or image data
   const imageData = result.images[0];
@@ -1281,25 +1320,34 @@ async function init() {
 }
 
 async function refreshKeyStatus() {
-  const typed = $('apiKeyInput').value.trim();
+  const typed = $('apiKeyInput')?.value.trim();
+  const statusEl = $('localAiStatus');
+  if (!statusEl) return;
+  
+  if (state.provider === 'local') {
+    statusEl.textContent = 'Local AI';
+    statusEl.className = 'local-ai-badge running';
+    return;
+  }
+  
   if (typed) {
-    $('keyStatus').textContent = 'your own key';
-    $('keyStatus').className = 'pill ok';
+    statusEl.textContent = 'your own key';
+    statusEl.className = 'pill ok';
     return;
   }
   if (state.provider === 'gemini') {
     try {
       await getDefaultGeminiKey();
-      $('keyStatus').textContent = 'default Gemini key';
-      $('keyStatus').className = 'pill ok';
+      statusEl.textContent = 'default Gemini key';
+      statusEl.className = 'pill ok';
     } catch {
-      $('keyStatus').textContent = 'default key unavailable';
-      $('keyStatus').className = 'pill warn';
+      statusEl.textContent = 'default key unavailable';
+      statusEl.className = 'pill warn';
     }
     return;
   }
-  $('keyStatus').textContent = 'your own key needed';
-  $('keyStatus').className = 'pill warn';
+  statusEl.textContent = 'your own key needed';
+  statusEl.className = 'pill warn';
 }
 
 init();
