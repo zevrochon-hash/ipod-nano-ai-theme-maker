@@ -196,6 +196,87 @@ code, kbd { font-family: var(--mono); font-size: .88em; }
 .hero h1 { margin-bottom: .35rem; }
 .hero p { color: var(--text-dim); max-width: 62ch; }
 
+/* Step progress indicator */
+.step-progress {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  padding: 1rem 0 1.5rem;
+  margin: 0 -1.25rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.step-progress::-webkit-scrollbar { display: none; }
+
+.step-indicator {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .35rem;
+  padding: 0 1rem;
+  min-width: 70px;
+  cursor: pointer;
+  transition: opacity .2s;
+  opacity: 0.5;
+}
+.step-indicator.active { opacity: 1; }
+.step-indicator.complete { opacity: 1; }
+
+.step-circle {
+  width: 28px; height: 28px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  background: var(--bg-card);
+  display: grid; place-items: center;
+  font-weight: 700;
+  font-size: .85rem;
+  color: var(--text-dim);
+  transition: all .2s;
+}
+.step-indicator.active .step-circle {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+.step-indicator.complete .step-circle {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.step-indicator.complete .step-circle::after {
+  content: '✓';
+  font-size: .75rem;
+}
+
+.step-label {
+  font-size: .7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.step-indicator.active .step-label { color: var(--accent); }
+.step-indicator.complete .step-label { color: var(--text-dim); }
+
+.step-connector {
+  flex: 1;
+  max-width: 60px;
+  height: 2px;
+  background: var(--border);
+  margin: 0 -.5rem;
+}
+.step-connector.filled { background: var(--accent); }
+
+@media (max-width: 600px) {
+  .step-progress { padding: .75rem 0 1rem; margin: 0 -1rem; }
+  .step-indicator { padding: 0 .5rem; min-width: 55px; }
+  .step-circle { width: 24px; height: 24px; font-size: .75rem; }
+  .step-label { font-size: .6rem; }
+  .step-connector { max-width: 40px; }
+}
+
 .grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.25rem; }
 .grid-side { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 1.25rem; align-items: start; }
 @media (max-width: 900px) {
@@ -338,6 +419,45 @@ button.small { padding: .32rem .6rem; font-size: .82rem; }
   animation: spin .7s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Progress text overlay */
+.progress {
+  position: relative;
+}
+.progress-text {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--accent-ink);
+  text-shadow: 0 0 2px rgba(0,0,0,0.5);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* Empty state styling */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 3rem 1.5rem;
+  text-align: center;
+  color: var(--text-dim);
+  grid-column: 1 / -1;
+}
+.empty-state svg { margin-bottom: 1rem; }
+.empty-state h3 { margin: 0 0 .5rem; font-size: 1rem; color: var(--text); }
+.empty-state p { margin: 0; font-size: .85rem; max-width: 280px; line-height: 1.5; }
+
+/* Asset grid item focus for keyboard nav */
+.asset:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.asset[tabindex="0"] { cursor: pointer; }
 
 /* ---------------------------------------------------------------- assets */
 

@@ -37,6 +37,33 @@
     </p>
   </section>
 
+  <div class="step-progress" id="stepProgress" aria-label="Workflow progress">
+    <div class="step-indicator" data-step="1" data-title="Firmware">
+      <span class="step-circle">1</span>
+      <span class="step-label">Firmware</span>
+    </div>
+    <div class="step-connector"></div>
+    <div class="step-indicator" data-step="2" data-title="AI Provider">
+      <span class="step-circle">2</span>
+      <span class="step-label">AI</span>
+    </div>
+    <div class="step-connector"></div>
+    <div class="step-indicator" data-step="3" data-title="Design">
+      <span class="step-circle">3</span>
+      <span class="step-label">Design</span>
+    </div>
+    <div class="step-connector"></div>
+    <div class="step-indicator" data-step="4" data-title="Assets">
+      <span class="step-circle">4</span>
+      <span class="step-label">Assets</span>
+    </div>
+    <div class="step-connector"></div>
+    <div class="step-indicator" data-step="5" data-title="Export">
+      <span class="step-circle">5</span>
+      <span class="step-label">Export</span>
+    </div>
+  </div>
+
   <div id="statusBanner" class="banner"></div>
 
   <!-- ------------------------------------------------------------ step 1 -->
@@ -63,9 +90,10 @@
         </label>
         <div class="row">
           <button id="downloadBtn" class="primary">Download & unpack</button>
+          <button id="cancelDownloadBtn" class="ghost" hidden>Cancel</button>
           <span class="tiny dim" id="downloadHint">The file is fetched when you click, and is never stored on this site.</span>
         </div>
-        <div class="progress" id="downloadProgress" style="margin-top:.7rem"><i></i></div>
+        <div class="progress" id="downloadProgress" style="margin-top:.7rem" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-label="Download progress"><i></i><span id="progressText" class="progress-text">0%</span></div>
         <p class="footnote" style="margin-top:.5rem">
           The 2012 revision is the untethered jailbreak (iPod Sun). It requires the exploit to install —
           the bootloader must be patched to accept unsigned firmware. The 2015 revision is persistent
@@ -239,8 +267,12 @@
     <div class="grid-side">
       <div>
         <div class="asset-groups" id="assetFilters"></div>
-        <div class="asset-grid" id="assetGrid">
-          <p class="dim tiny">Load a firmware to see its assets.</p>
+        <div class="asset-grid" id="assetGrid" role="list" aria-label="Theme assets">
+          <div class="empty-state" id="assetEmptyState">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width:48px;height:48px;margin:0 auto 1rem;opacity:0.4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <h3>No firmware loaded</h3>
+            <p>Download a stock firmware or upload your own IPSW in Step 1 to see available assets.</p>
+          </div>
         </div>
       </div>
 

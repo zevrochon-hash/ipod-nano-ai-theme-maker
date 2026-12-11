@@ -91,6 +91,26 @@ function setProgress(id, fraction) {
   const bar = $(id);
   if (!bar) return;
   bar.querySelector('i').style.width = `${Math.max(0, Math.min(100, fraction * 100))}%`;
+  const progressText = bar.querySelector('.progress-text');
+  if (progressText) progressText.textContent = `${Math.round(fraction * 100)}%`;
+}
+
+function updateStepProgress(step, complete = false) {
+  const indicators = document.querySelectorAll('.step-indicator');
+  indicators.forEach((indicator, index) => {
+    const stepNum = index + 1;
+    indicator.classList.remove('active', 'complete');
+    if (stepNum < step || (stepNum === step && complete)) {
+      indicator.classList.add('complete');
+    } else if (stepNum === step) {
+      indicator.classList.add('active');
+    }
+    // Update connector
+    const connector = indicator.nextElementSibling;
+    if (connector && connector.classList.contains('step-connector')) {
+      connector.classList.toggle('filled', stepNum < step || (stepNum === step && complete));
+    }
+  });
 }
 
 /* ------------------------------------------------------------ Theme toggle */
@@ -203,14 +223,20 @@ async function initLocalAI() {
     return true;
   } catch (error) {
     console.error('Local AI init failed:', error);
-    statusEl.textContent = 'Local AI failed';
-    statusEl.className = 'local-ai-badge error';
-    noteEl.innerHTML = `<strong>Local AI initialization failed:</strong> ${escapeHtml(error.message)}. <a href="#" id="showCloudProviders">Show cloud options instead</a>.`;
-    $('showCloudProviders')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      $('cloudProvidersBox').hidden = false;
-      noteEl.hidden = true;
-    });
+    statusEl.textContent = 'Local AI unavailable';
+    statusEl.className = 'local-ai-badge warn';
+    noteEl.innerHTML = `<strong>Local AI couldn't start:</strong> ${escapeHtml(error.message)}. 
+      <br><br><strong>Don't worry!</strong> You can use cloud AI providers instead:
+      <button class="btn primary" style="margin-top:.5rem" onclick="document.getElementById('showCloudProviders').click()">
+        Use Cloud AI (Gemini/OpenAI)
+      </button>
+      <details class="disclosure" style="margin-top:.8rem">
+        <summary>Why did local AI fail?</summary>
+        <p class="tiny dim">${escapeHtml(error.message)}</p>
+      </details>`;
+    // Auto-expand cloud providers box
+    $('cloudProvidersBox').hidden = false;
+    noteEl.hidden = true;
     return false;
   }
 }
@@ -269,8 +295,8 @@ async function generateImageLocal(prompt, options = {}) {
 
 /* --------------------------------------------------------- firmware load */
 
-async function fetchWithProgress(url, onProgress) {
-  const response = await fetch(url);
+async function fetchWithProgress(url, onProgress, signal) {
+  const response = await fetch(url, { signal });
   if (!response.ok) {
     if (response.status === 429 || response.status === 503) {
       throw new BusyError('The firmware host is busy right now. Try again shortly.', { provider: 'firmware' });
@@ -287,6 +313,7 @@ async function fetchWithProgress(url, onProgress) {
   const chunks = [];
   let received = 0;
   for (;;) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value);
@@ -298,6 +325,8 @@ async function fetchWithProgress(url, onProgress) {
   for (const c of chunks) { out.set(c, p); p += c.length; }
   return out;
 }
+
+let downloadAbortController = null;
 
 async function downloadFirmware() {
   const key = $('stockSelect').value;
@@ -319,20 +348,35 @@ async function downloadFirmware() {
   }
 
   const btn = $('downloadBtn');
+  const cancelBtn = $('cancelDownloadBtn');
+  downloadAbortController = new AbortController();
   btn.disabled = true;
+  cancelBtn.hidden = false;
   btn.innerHTML = '<span class="spinner"></span> Downloading…';
   try {
     const bytes = await fetchWithProgress(source.url, (fraction) => {
       setProgress('downloadProgress', fraction);
       if (fraction > 0) btn.innerHTML = `<span class="spinner"></span> Downloading ${Math.round(fraction * 100)}%`;
-    });
+    }, downloadAbortController.signal);
     await loadFirmware(bytes, source);
   } catch (error) {
-    reportError(error);
+    if (error.name === 'AbortError') {
+      banner('info', 'Download cancelled', 'The firmware download was cancelled.');
+    } else {
+      reportError(error);
+    }
   } finally {
     btn.disabled = false;
+    cancelBtn.hidden = true;
     btn.textContent = 'Download & unpack';
     setProgress('downloadProgress', 0);
+    downloadAbortController = null;
+  }
+}
+
+function cancelDownload() {
+  if (downloadAbortController) {
+    downloadAbortController.abort();
   }
 }
 
@@ -360,6 +404,9 @@ async function loadFirmware(bytes, source) {
   renderAssets();
   renderPreview();
   resetEditor();
+
+  updateStepProgress(1, true); // Step 1 complete
+  updateStepProgress(2); // Step 2 active
 
   banner('ok', 'Firmware ready',
     `${fw.assets().length} assets found in ${fw.deviceLabel}. Pick an asset below to theme it.`);
@@ -400,10 +447,20 @@ function renderAssetFilters() {
 
 function renderAssets() {
   const grid = $('assetGrid');
+  const emptyState = $('assetEmptyState');
   const list = state.assets.filter((a) => a.kind === state.filter);
   grid.innerHTML = '';
+  
+  // Show/hide empty state based on whether we have a firmware loaded
+  const hasFirmware = !!state.firmware;
+  if (emptyState) {
+    emptyState.hidden = hasFirmware;
+  }
+  
   if (!list.length) {
-    grid.innerHTML = '<p class="dim tiny">No assets of this kind.</p>';
+    if (hasFirmware) {
+      grid.innerHTML = '<p class="dim tiny" style="grid-column: 1 / -1; text-align: center; padding: 2rem;">No assets of this kind in this firmware.</p>';
+    }
     return;
   }
 
@@ -419,11 +476,18 @@ function renderAssets() {
     const figure = document.createElement('div');
     figure.className = 'asset';
     figure.dataset.id = asset.id;
-    if (state.selected === asset.id) figure.classList.add('selected');
+    figure.tabIndex = 0; // Keyboard focusable
+    figure.setAttribute('role', 'listitem');
+    figure.setAttribute('aria-label', `${asset.label}, ${asset.width}×${asset.height}`);
+    if (state.selected === asset.id) {
+      figure.classList.add('selected');
+      figure.setAttribute('aria-selected', 'true');
+    }
     if (state.firmware?.db.hasOverride(asset.id)) figure.classList.add('modified');
     const canvas = document.createElement('canvas');
     canvas.width = 72;
     canvas.height = Math.max(1, Math.round((asset.height / asset.width) * 72));
+    canvas.setAttribute('aria-hidden', 'true');
     figure.appendChild(canvas);
     const name = document.createElement('div');
     name.className = 'name';
@@ -433,7 +497,16 @@ function renderAssets() {
     id.className = 'id';
     id.textContent = `${asset.id}`;
     figure.appendChild(id);
-    figure.addEventListener('click', () => selectAsset(asset.id));
+    
+    const handleSelect = () => selectAsset(asset.id);
+    figure.addEventListener('click', handleSelect);
+    figure.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        handleSelect();
+      }
+    });
+    
     grid.appendChild(figure);
     observer.observe(figure);
   }
@@ -766,6 +839,9 @@ function renderPlan() {
 
   const first = Object.keys(plan.assetPrompts)[0];
   if (first && !state.selected) selectAsset(Number(first));
+  
+  updateStepProgress(3, true); // Step 3 complete
+  updateStepProgress(4); // Step 4 active
 }
 
 /* --------------------------------------------------------- AI: artwork */
@@ -906,6 +982,13 @@ function afterAssetChanged(id) {
   }
   updateModifiedCount();
   renderPreview();
+  
+  // Update step progress on first modification
+  if (state.firmware?.modifiedCount === 1) {
+    updateStepProgress(4, true); // Step 4 complete
+    updateStepProgress(5); // Step 5 active
+  }
+  
   if (state.selected === id) {
     const canvas = $('editorCanvas');
     const image = state.firmware.getImage(id);
@@ -980,6 +1063,7 @@ async function exportFirmware() {
     $('downloadBtn2').hidden = false;
     $('publishBox').hidden = false;
     $('exportHint').textContent = 'Your themed firmware is ready.';
+    updateStepProgress(5, true); // Step 5 complete
     banner('ok', 'Themed IPSW built', `${(bytes.length / 1048576).toFixed(1)} MB — download it or publish it below.`);
   } catch (error) {
     reportError(error);
@@ -1252,8 +1336,12 @@ async function init() {
   $('rememberKey').checked = !!(stored[state.provider]);
   await refreshKeyStatus();
 
+  updateStepProgress(2, true); // Step 2 complete
+  updateStepProgress(3); // Step 3 active
+
   // Firmware
   $('downloadBtn').addEventListener('click', downloadFirmware);
+  $('cancelDownloadBtn')?.addEventListener('click', cancelDownload);
   $('generateThemeBtn')?.addEventListener('click', generateTheme);
   setupDropZone($('ipswDrop'), $('ipswInput'), (files) => handleUpload(files[0]));
 
