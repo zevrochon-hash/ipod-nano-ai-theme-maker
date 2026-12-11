@@ -1405,6 +1405,9 @@ async function init() {
 
   // Latest published themes
   loadLatestThemes();
+  
+  // Initialize step progress (Step 1 active)
+  updateStepProgress(1);
 }
 
 async function refreshKeyStatus() {
